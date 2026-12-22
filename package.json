@@ -16,8 +16,9 @@
     "smoke": "node scripts/smoke-resolve.mjs"
   },
   "devDependencies": {
-    "@cloudflare/vitest-pool-workers": "^0.15.2",
-    "typescript": "^6.0.3",
-    "vitest": "^4.1.5"
+    "@cloudflare/vitest-plugin": "^1.13.2",
+    "typescript": "^7.1.2",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.176.2"
   }
 }
