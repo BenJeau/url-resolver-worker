@@ -4,8 +4,28 @@ export type EmbeddedCandidateSource =
       keys: string[];
     }
   | {
+      /** Query parameter holding a base64/base64url encoded URL (e.g. Bing). */
+      type: "query_param_base64";
+      keys: string[];
+      /** Marker preceding the base64 payload, e.g. Bing's `a1`. */
+      prefix?: string;
+    }
+  | {
       type: "path_prefix";
       prefix: string;
+    }
+  | {
+      /** First capture group of `pattern` applied to the URL pathname. */
+      type: "path_regex";
+      pattern: RegExp;
+    }
+  | {
+      /** Proofpoint URL Defense v2: `u=` uses `-` for `%` and `_` for `/`. */
+      type: "proofpoint_v2";
+    }
+  | {
+      /** Proofpoint URL Defense v3 (only URLs without `*` placeholders). */
+      type: "proofpoint_v3";
     };
 
 export type EmbeddedHostMatcher = {
@@ -27,10 +47,13 @@ export type EmbeddedRedirectRule = {
   candidate_sources: EmbeddedCandidateSource[];
 };
 
+/** google.com, google.co.uk, google.com.au, www.google.de, ... */
+const GOOGLE_HOST = /(^|\.)google\.(?:com?\.)?[a-z]{2,3}$/;
+
 export const embeddedRedirectRules: EmbeddedRedirectRule[] = [
   {
     id: "google-url",
-    host: { includes: ["google."] },
+    host: { regex: GOOGLE_HOST },
     path: { equals: ["/url"] },
     candidate_sources: [{ type: "query_param", keys: ["url", "q"] }],
   },
@@ -42,18 +65,18 @@ export const embeddedRedirectRules: EmbeddedRedirectRule[] = [
   },
   {
     id: "google-adurl",
-    host: { includes: ["google."] },
+    host: { regex: GOOGLE_HOST },
     candidate_sources: [{ type: "query_param", keys: ["adurl"] }],
   },
   {
     id: "google-amp-path",
-    host: { includes: ["google."] },
+    host: { regex: GOOGLE_HOST },
     path: { startsWith: ["/amp/s/"] },
     candidate_sources: [{ type: "path_prefix", prefix: "/amp/s/" }],
   },
   {
     id: "google-amp-path-no-s",
-    host: { includes: ["google."] },
+    host: { regex: GOOGLE_HOST },
     path: { startsWith: ["/amp/"] },
     candidate_sources: [{ type: "path_prefix", prefix: "/amp/" }],
   },
@@ -126,5 +149,131 @@ export const embeddedRedirectRules: EmbeddedRedirectRule[] = [
     host: { equals: ["redirect.viglink.com"] },
     path: { startsWith: ["/"] },
     candidate_sources: [{ type: "query_param", keys: ["u"] }],
+  },
+
+  {
+    id: "google-ads-click",
+    host: {
+      suffix: ["googleadservices.com", "doubleclick.net"],
+    },
+    candidate_sources: [{ type: "query_param", keys: ["adurl"] }],
+  },
+  {
+    id: "amp-cache",
+    host: { suffix: ["cdn.ampproject.org"] },
+    path: { startsWith: ["/c/s/", "/v/s/", "/c/", "/v/"] },
+    candidate_sources: [
+      { type: "path_prefix", prefix: "/c/s/" },
+      { type: "path_prefix", prefix: "/v/s/" },
+      { type: "path_prefix", prefix: "/c/" },
+      { type: "path_prefix", prefix: "/v/" },
+    ],
+  },
+  {
+    id: "facebook-lphp-www",
+    host: { suffix: ["facebook.com"] },
+    path: { equals: ["/l.php"] },
+    candidate_sources: [{ type: "query_param", keys: ["u"] }],
+  },
+  {
+    id: "meta-linkshim",
+    host: {
+      regex: /^l\.(?:messenger\.com|threads\.(?:net|com))$/,
+    },
+    candidate_sources: [{ type: "query_param", keys: ["u"] }],
+  },
+  {
+    id: "linkedin-safety-go",
+    host: { suffix: ["linkedin.com"] },
+    path: { startsWith: ["/safety/go"] },
+    candidate_sources: [{ type: "query_param", keys: ["url"] }],
+  },
+  {
+    id: "microsoft-safelinks",
+    host: { suffix: ["safelinks.protection.outlook.com"] },
+    candidate_sources: [{ type: "query_param", keys: ["url"] }],
+  },
+  {
+    id: "proofpoint-v2",
+    host: { suffix: ["urldefense.proofpoint.com"] },
+    path: { startsWith: ["/v2/url"] },
+    candidate_sources: [{ type: "proofpoint_v2" }],
+  },
+  {
+    id: "proofpoint-v1",
+    host: { suffix: ["urldefense.proofpoint.com"] },
+    path: { startsWith: ["/v1/url"] },
+    candidate_sources: [{ type: "query_param", keys: ["u"] }],
+  },
+  {
+    id: "proofpoint-v3",
+    host: { equals: ["urldefense.com"] },
+    path: { startsWith: ["/v3/"] },
+    candidate_sources: [{ type: "proofpoint_v3" }],
+  },
+  {
+    id: "slack-redir",
+    host: { equals: ["slack-redir.net"] },
+    path: { startsWith: ["/link"] },
+    candidate_sources: [{ type: "query_param", keys: ["url"] }],
+  },
+  {
+    id: "steam-linkfilter",
+    host: { equals: ["steamcommunity.com"] },
+    path: { startsWith: ["/linkfilter"] },
+    candidate_sources: [{ type: "query_param", keys: ["u", "url"] }],
+  },
+  {
+    id: "vk-away",
+    host: { suffix: ["vk.com"] },
+    path: { startsWith: ["/away.php"] },
+    candidate_sources: [{ type: "query_param", keys: ["to"] }],
+  },
+  {
+    id: "tiktok-link",
+    host: { suffix: ["tiktok.com"] },
+    path: { startsWith: ["/link/v2"] },
+    candidate_sources: [{ type: "query_param", keys: ["target"] }],
+  },
+  {
+    id: "bing-ck",
+    host: { suffix: ["bing.com"] },
+    path: { startsWith: ["/ck/a"] },
+    candidate_sources: [
+      { type: "query_param_base64", keys: ["u"], prefix: "a1" },
+    ],
+  },
+  {
+    id: "yahoo-search-redirect",
+    host: { suffix: ["search.yahoo.com"] },
+    candidate_sources: [{ type: "path_regex", pattern: /\/RU=([^/]+)/ }],
+  },
+  {
+    id: "rakuten-linksynergy",
+    host: { suffix: ["linksynergy.com"] },
+    candidate_sources: [{ type: "query_param", keys: ["murl"] }],
+  },
+  {
+    id: "awin-cread",
+    host: { suffix: ["awin1.com"] },
+    candidate_sources: [{ type: "query_param", keys: ["ued"] }],
+  },
+  {
+    id: "shareasale-redirect",
+    host: { suffix: ["shareasale.com"] },
+    path: { startsWith: ["/r.cfm"] },
+    candidate_sources: [{ type: "query_param", keys: ["urllink"] }],
+  },
+  {
+    id: "skimlinks-redirect",
+    host: { equals: ["go.skimresources.com", "go.redirectingat.com"] },
+    candidate_sources: [{ type: "query_param", keys: ["url"] }],
+  },
+  {
+    id: "cj-click",
+    host: {
+      suffix: ["anrdoezrs.net", "jdoqocy.com", "tkqlhce.com", "dpbolvw.net"],
+    },
+    candidate_sources: [{ type: "query_param", keys: ["url"] }],
   },
 ];

@@ -177,6 +177,12 @@ Before hop resolution starts, known wrapper URLs are unwrapped recursively (up t
 - `youtube.com/redirect?q=NESTED_URL`
 - `apis.google.com/additnow/l?applicationId=1&__ls=ogb&__lu=NESTED_URL`
 - `redirect.viglink.com/?u=NESTED_URL`
+- Email security rewriters: Microsoft Safe Links (`*.safelinks.protection.outlook.com/?url=`), Proofpoint URL Defense v1/v2 (`urldefense.proofpoint.com/v{1,2}/url?u=`) and v3 (`urldefense.com/v3/__URL__;...`, only when the URL has no `*` placeholders)
+- Social / messaging: `l.messenger.com`, `l.threads.net`, `www.facebook.com/l.php`, `linkedin.com/safety/go`, `slack-redir.net/link`, `steamcommunity.com/linkfilter`, `vk.com/away.php`, `tiktok.com/link/v2?target=`
+- Search / ads: Bing `bing.com/ck/a?u=a1<base64>`, Yahoo `r.search.yahoo.com/.../RU=<url>/...`, `googleadservices.com`/`doubleclick.net` `adurl=`, Google AMP cache (`*.cdn.ampproject.org/c/s/...`)
+- Affiliate networks: Rakuten LinkSynergy (`murl`), Awin (`ued`), ShareASale (`urllink`), Skimlinks, Commission Junction
+
+Google hosts are matched strictly (`google.com`, `google.co.uk`, `google.com.au`, ...), so look-alikes such as `google.evil.example` are not treated as wrappers.
 
 ### Interpreting top-level fields (verbose/full mode)
 

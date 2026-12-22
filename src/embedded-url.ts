@@ -95,6 +95,17 @@ function matchesPath(
   return true;
 }
 
+function decodeBase64Url(value: string): string | null {
+  try {
+    const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
+    const bytes = Uint8Array.from(atob(padded), (char) => char.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
 function extractBySource(
   url: URL,
   source: EmbeddedCandidateSource,
@@ -107,9 +118,41 @@ function extractBySource(
     return null;
   }
 
+  if (source.type === "query_param_base64") {
+    for (const key of source.keys) {
+      let value = url.searchParams.get(key);
+      if (!value) continue;
+      if (source.prefix) {
+        if (!value.startsWith(source.prefix)) continue;
+        value = value.slice(source.prefix.length);
+      }
+      const decoded = decodeBase64Url(value);
+      if (decoded) return decoded;
+    }
+    return null;
+  }
+
   if (source.type === "path_prefix") {
     if (!url.pathname.startsWith(source.prefix)) return null;
     return url.pathname.slice(source.prefix.length);
+  }
+
+  if (source.type === "path_regex") {
+    return url.pathname.match(source.pattern)?.[1] ?? null;
+  }
+
+  if (source.type === "proofpoint_v2") {
+    const value = url.searchParams.get("u");
+    if (!value) return null;
+    return value.replace(/_/g, "/").replace(/-/g, "%");
+  }
+
+  if (source.type === "proofpoint_v3") {
+    const candidate = url.pathname.match(/^\/v3\/__(.+?)__;/)?.[1];
+    // `*` marks characters that were stripped and listed in the trailing
+    // token; they cannot be restored here, so skip rather than guess.
+    if (!candidate || candidate.includes("*")) return null;
+    return candidate;
   }
 
   return null;
