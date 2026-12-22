@@ -75,7 +75,7 @@ curl -X POST "https://<your-worker>.workers.dev" \
 - If scheme is missing, `https://` is prepended. Only `http` and `https` are accepted (case-insensitive); other schemes such as `ftp://` or `mailto:` are rejected with `400`.
 - The URL (query value or POST body) may be at most 32,768 bytes (32 KiB); larger input is rejected with `413`.
 - See the [query parameters](#get-with-query-param) table for optional flags and defaults.
-- The worker includes a built-in URL shortener domain list (generated into `src/url-shortener-domains.json`) and continues across those domains automatically unless `stop-on-cross-domain=false`.
+- The worker includes a built-in URL shortener domain list (generated into `src/url-shortener-domains.json`, plus hand-maintained `src/extra-shortener-domains.json`) and continues across those domains and their subdomains automatically unless `stop-on-cross-domain=false`.
 
 ## Response
 
@@ -146,11 +146,11 @@ Example shape:
 - Method used for hop fetches: `HEAD` first, falling back to `GET` when `HEAD` has no `Location` header (or fails/times out)
 - Optional upstream user agent pool/chain via `?user-agent=<type>` or `?user-agent=<type1,type2,...>` where type is one of `ios`, `android`, `macos`, `windows`, `none`
 - User-agent pools are pre-generated into `src/user-agent-pools.json` from Microlink's `user` list (`https://microlink.io/user-agents.json`) and `jnrbsn/user-agents` (`https://raw.githubusercontent.com/jnrbsn/user-agents/main/user-agents.json`). Only mainstream browsers (Chrome, Edge, Firefox, Safari, Chrome on iOS) within a few major versions of the newest release are kept; webviews, Electron apps, Opera/Yandex/Samsung variants, spoofed legacy tokens and stale versions are dropped. Repeated types in `?user-agent=` (e.g. `ios,ios`) are collapsed so no attempt is wasted.
-- URL shortener continue domains are pre-generated into `src/url-shortener-domains.json` from HaGeZi's list (`https://raw.githubusercontent.com/hagezi/dns-blocklists/refs/heads/main/wildcard/urlshortener-onlydomains.txt`)
+- URL shortener continue domains are pre-generated into `src/url-shortener-domains.json` as the union of several public lists (PeterDaveHello/url-shorteners, HaGeZi's URL shortener list, sambokai/ShortURL-Services-List), with public suffixes filtered out via the Mozilla Public Suffix List; the per-source counts and licenses are recorded in the JSON `sources` field. Coverage is favoured over precision.
 - Worker egress IP lookup is only executed when `?debug=true`; otherwise `worker.ip` is `null`.
 - Redirects are only followed while host remains equal to the first real destination (the wrapped URL when the input is a link wrapper such as `l.facebook.com/l.php?u=...`), unless `stop-on-cross-domain=false`
 - When a hop redirects to a known link wrapper (`google.com/url?q=...`, `l.facebook.com/l.php?u=...`, ...) whose wrapped URL would be followed anyway, the wrapper is unwrapped (recorded as a `type=extraction` hop) instead of being fetched
-- Exception: when a redirect target host matches the built-in shortener domain set (or `CONTINUE_HOP_DOMAINS` env var values), hop resolution continues even with the default `stop-on-cross-domain=true`
+- Exception: when a redirect target host matches the built-in shortener domain set (or `CONTINUE_HOP_DOMAINS` env var values), including any subdomain of a listed domain, hop resolution continues even with the default `stop-on-cross-domain=true`
 - If next host is different and cross-domain stopping is enabled, that URL becomes destination and traversal stops
 - Final `urls.destination` is always passed through embedded URL extraction
 - `urls.raw_destination` captures the URL before that final extraction pass
@@ -370,13 +370,17 @@ This updates `src/user-agent-pools.json`. Runtime requests read this file direct
 
 ## Generate URL Shortener Continue Domains
 
-To refresh the static shortener domain JSON from HaGeZi's list:
+To refresh the static shortener domain JSON from all configured sources (see `SOURCES` in `scripts/generate-url-shortener-domains.mjs`):
 
 ```bash
 npm run generate-url-shortener-domains
 ```
 
-This updates `src/url-shortener-domains.json`. Runtime requests read this file directly (no per-request list fetch).
+This updates `src/url-shortener-domains.json` (the sorted, de-duplicated union of every source). The script fails instead of overwriting the file if a source is unreachable or returns suspiciously few domains. Runtime requests read this file directly (no per-request list fetch).
+
+Domains the public lists miss (for example `vm.tiktok.com`, `l.facebook.com`) belong in `src/extra-shortener-domains.json`. That file is hand-maintained, merged with the generated list at runtime, and never overwritten by the generator. Subdomains of listed domains match automatically, so list `example.com` rather than every `x.example.com`.
+
+Source licenses: PeterDaveHello/url-shorteners is CC-BY-SA-4.0, HaGeZi is GPL-3.0, and sambokai/ShortURL-Services-List is MIT.
 
 ## Update both data files
 
@@ -386,7 +390,7 @@ To refresh user-agent pools and shortener continue domains in one step:
 npm run update-data
 ```
 
-Commit the regenerated JSON (and deploy) for the worker to pick up the new lists. Extra continue-hop hosts that should not live in the HaGeZi list go in `CONTINUE_HOP_DOMAINS` in `wrangler.toml`.
+Commit the regenerated JSON (and deploy) for the worker to pick up the new lists. Deployment-specific extra continue-hop hosts can go in `CONTINUE_HOP_DOMAINS` in `wrangler.toml`; permanent additions belong in `src/extra-shortener-domains.json`.
 
 ## Generate Worker Types
 

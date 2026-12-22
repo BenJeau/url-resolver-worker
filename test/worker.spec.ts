@@ -818,6 +818,36 @@ describe("url-resolver worker", () => {
       expect(payload.hops).toHaveLength(2);
     });
 
+    it("continues through subdomains and hand-maintained shortener domains", async () => {
+      installUpstreamMock({
+        "https://origin.test/start": () =>
+          new Response(null, {
+            status: 302,
+            headers: { location: "https://vm.tiktok.com/abc" },
+          }),
+        "https://vm.tiktok.com/abc": () =>
+          new Response(null, {
+            status: 302,
+            headers: { location: "https://eu.go.youtu.be/def" },
+          }),
+        "https://eu.go.youtu.be/def": () =>
+          new Response(null, {
+            status: 302,
+            headers: { location: "https://destination.test/final" },
+          }),
+      });
+
+      const response = await SELF.fetch(
+        "https://resolver.test/?url=origin.test/start",
+      );
+      const payload = await response.json<ResolvePayload>();
+
+      expect(response.status).toBe(200);
+      expect(payload.stop_reason).toBe("cross_domain_redirect");
+      expect(payload.redirects_followed).toBe(3);
+      expect(payload.urls.destination).toBe("https://destination.test/final");
+    });
+
     it("includes custom comma-separated domains from env var in continue domains", () => {
       const result = createContinueDomains("custom1.test,custom2.test");
       expect(result.has("custom1.test")).toBe(true);
