@@ -2,6 +2,11 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  filterRecentUserAgents,
+  MIN_POOL_SIZE,
+} from "./lib/user-agents.mjs";
+
 const SOURCE_URL = "https://microlink.io/user-agents.json";
 const IOS_PATTERN = /iPhone|iPad|iPod/i;
 const ANDROID_PATTERN = /Android/i;
@@ -46,6 +51,17 @@ function buildPools(userAgents) {
     if (isAndroid) addUnique(pools.android, seenByType.android, userAgent);
     if (isWindows) addUnique(pools.windows, seenByType.windows, userAgent);
     if (isMac && !isIos) addUnique(pools.macos, seenByType.macos, userAgent);
+  }
+
+  // Drop webviews, embedded runtimes and stale browser versions: a UA that
+  // looks unusual is more likely to be served a degraded page or blocked.
+  for (const type of Object.keys(pools)) {
+    pools[type] = filterRecentUserAgents(pools[type]);
+    if (pools[type].length < MIN_POOL_SIZE) {
+      throw new Error(
+        `Only ${pools[type].length} recent ${type} user agents found (need at least ${MIN_POOL_SIZE}); refusing to overwrite the pools`,
+      );
+    }
   }
 
   return pools;

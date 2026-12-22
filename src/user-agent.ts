@@ -21,7 +21,9 @@ function normalizeUserAgentType(raw: string): UserAgentType | null {
 export function extractUserAgentTypes(url: URL): UserAgentType[] {
   const raw = url.searchParams.get("user-agent");
   const normalized = raw?.split(",").map(normalizeUserAgentType) ?? [];
-  return normalized.filter((type) => type !== null);
+  // Retrying with the same type twice cannot give a different answer (and
+  // would only repeat upstream requests), so keep the first occurrence only.
+  return [...new Set(normalized.filter((type) => type !== null))];
 }
 
 function selectRandomUserAgent(
