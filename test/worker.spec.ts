@@ -893,6 +893,87 @@ describe("url-resolver worker", () => {
       expect(payload.embedded_url_rule).toBe("instagram-accounts-login");
     });
 
+    it("bounds traversal by the wrapped site, not the wrapper host", async () => {
+      installUpstreamMock({
+        "https://site.test/a": () =>
+          new Response(null, {
+            status: 301,
+            headers: { location: "https://www.site.test/b" },
+          }),
+        "https://www.site.test/b": () => new Response("ok", { status: 200 }),
+      });
+
+      const wrapped = encodeURIComponent(
+        `https://l.facebook.com/l.php?u=${encodeURIComponent("https://site.test/a")}`,
+      );
+      const response = await SELF.fetch(`https://resolver.test/?url=${wrapped}`);
+      const payload = await response.json<ResolvePayload>();
+
+      expect(response.status).toBe(200);
+      expect(payload.stop_reason).toBe("non_redirect_status");
+      expect(payload.redirects_followed).toBe(1);
+      expect(payload.urls.destination).toBe("https://www.site.test/b");
+    });
+
+    it("skips a link wrapper mid-chain when the wrapped URL is followable", async () => {
+      const fetchMock = installUpstreamMock({
+        "https://origin.test/start": () =>
+          new Response(null, {
+            status: 302,
+            headers: {
+              location: `https://l.facebook.com/l.php?u=${encodeURIComponent("https://origin.test/landing")}`,
+            },
+          }),
+        "https://origin.test/landing": () =>
+          new Response("ok", { status: 200 }),
+      });
+
+      const response = await SELF.fetch(
+        "https://resolver.test/?url=origin.test/start",
+      );
+      const payload = await response.json<ResolvePayload>();
+
+      expect(response.status).toBe(200);
+      expect(payload.stop_reason).toBe("non_redirect_status");
+      expect(payload.urls.destination).toBe("https://origin.test/landing");
+      expect(payload.embedded_url_rule).toBe("facebook-lphp");
+      expect(payload.hops.map((hop) => hop.type)).toEqual([
+        "resolve",
+        "extraction",
+        "resolve",
+      ]);
+      const fetched = fetchMock.mock.calls.map(([input]) => String(input));
+      expect(fetched.some((url) => url.includes("l.facebook.com"))).toBe(
+        false,
+      );
+    });
+
+    it("stops at a wrapper without fetching it when the wrapped URL is cross-domain", async () => {
+      const fetchMock = installUpstreamMock({
+        "https://origin.test/start": () =>
+          new Response(null, {
+            status: 302,
+            headers: {
+              location: `https://l.facebook.com/l.php?u=${encodeURIComponent("https://elsewhere.test/page")}`,
+            },
+          }),
+      });
+
+      const response = await SELF.fetch(
+        "https://resolver.test/?url=origin.test/start",
+      );
+      const payload = await response.json<ResolvePayload>();
+
+      expect(response.status).toBe(200);
+      expect(payload.stop_reason).toBe("cross_domain_redirect");
+      expect(payload.urls.destination).toBe("https://elsewhere.test/page");
+      expect(
+        fetchMock.mock.calls.some(([input]) =>
+          String(input).includes("l.facebook.com"),
+        ),
+      ).toBe(false);
+    });
+
     it("stops with max_hops_reached", async () => {
       const routes: Record<string, UpstreamHandler> = {};
       let current = "https://loop.test/start";
@@ -1029,6 +1110,44 @@ describe("url-resolver worker", () => {
 
       expect(response.status).toBe(200);
       expect(payload.hops[0]?.response?.body).toBeUndefined();
+    });
+
+    it("truncates oversized response bodies and flags it", async () => {
+      installUpstreamMock({
+        "https://big-body.test/": () =>
+          new Response("x".repeat(1024 * 1024 + 500), { status: 200 }),
+      });
+
+      const response = await SELF.fetch(
+        "https://resolver.test/?url=big-body.test&extract-response-body=true",
+      );
+      const payload = await response.json<ResolvePayload>();
+      const hopResponse = payload.hops[0]?.response as {
+        body?: string;
+        body_truncated?: boolean;
+      };
+
+      expect(response.status).toBe(200);
+      expect(hopResponse.body).toHaveLength(1024 * 1024);
+      expect(hopResponse.body_truncated).toBe(true);
+    });
+
+    it("does not flag bodies that fit", async () => {
+      installUpstreamMock({
+        "https://small-body.test/": () => new Response("hi", { status: 200 }),
+      });
+
+      const response = await SELF.fetch(
+        "https://resolver.test/?url=small-body.test&extract-response-body=true",
+      );
+      const payload = await response.json<ResolvePayload>();
+      const hopResponse = payload.hops[0]?.response as {
+        body?: string;
+        body_truncated?: boolean;
+      };
+
+      expect(hopResponse.body).toBe("hi");
+      expect(hopResponse.body_truncated).toBeUndefined();
     });
 
     it("always includes response.headers on resolve hops", async () => {
