@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 
-import { isContinueDomain } from "./continue-hop-domains";
+import { ContinueDomains, isContinueDomain } from "./continue-hop-domains";
 import { extractEmbeddedDestination } from "./embedded-url";
 import { NormalizedTarget } from "./request";
 import {
@@ -170,7 +170,7 @@ function isEquivalentDomain(originHost: string, nextHost: string): boolean {
 function canFollowAcrossDomain(
   target: URL,
   originHost: string,
-  continueDomains: ReadonlySet<string>,
+  continueDomains: ContinueDomains,
   stopOnCrossDomain: boolean,
 ): boolean {
   return (
@@ -273,7 +273,7 @@ export async function resolveUrl(
   url: NormalizedTarget,
   userAgentTypes: UserAgentType[],
   enforceHttpScheme = true,
-  continueDomains: ReadonlySet<string>,
+  continueDomains: ContinueDomains,
   extractResponseBody = false,
   stopOnCrossDomain = true,
 ): Promise<ResolveResult> {

@@ -26,13 +26,31 @@ export function normalizeDomain(raw: string): string | null {
   }
 }
 
+export type ContinueDomains = {
+  has(domain: string): boolean;
+};
+
+/**
+ * Returns a lookup over the static built-in shortener set plus any custom
+ * domains from `env.CONTINUE_HOP_DOMAINS`, without copying the ~10k built-in
+ * entries on every request.
+ */
 export function createContinueDomains(
   customDomains: string | null | undefined,
-): Set<string> {
+): ContinueDomains {
   const parsedCustomDomains = (customDomains?.split(",") ?? [])
     .map(normalizeDomain)
     .filter((domain): domain is string => domain !== null);
-  return new Set([...BUILTIN_SHORTENER_DOMAINS, ...parsedCustomDomains]);
+
+  if (parsedCustomDomains.length === 0) {
+    return BUILTIN_SHORTENER_DOMAINS;
+  }
+
+  const customSet = new Set(parsedCustomDomains);
+  return {
+    has: (domain) =>
+      BUILTIN_SHORTENER_DOMAINS.has(domain) || customSet.has(domain),
+  };
 }
 
 /**
@@ -41,7 +59,7 @@ export function createContinueDomains(
  * never checked.
  */
 export function isContinueDomain(
-  continueDomains: ReadonlySet<string>,
+  continueDomains: ContinueDomains,
   hostname: string,
 ): boolean {
   let candidate = hostname.toLowerCase().replace(/\.$/, "");
