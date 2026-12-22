@@ -278,6 +278,89 @@ describe("url-resolver worker", () => {
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
+    describe("unencoded url query parameter", () => {
+      async function resolve(query: string) {
+        const response = await SELF.fetch(`https://resolver.test/?${query}`);
+        return response.json<ResolvePayload>();
+      }
+
+      it("keeps the query string of an unencoded target URL", async () => {
+        const fetchMock = installUpstreamMock({
+          "https://a.test/p?x=1&y=2&z=3": () =>
+            new Response("ok", { status: 200 }),
+        });
+
+        const payload = await resolve("url=https://a.test/p?x=1&y=2&z=3");
+
+        expect(payload.urls.normalized).toBe("https://a.test/p?x=1&y=2&z=3");
+        expect(fetchMock).toHaveBeenCalled();
+      });
+
+      it("stops re-attaching at the first resolver option", async () => {
+        installUpstreamMock({
+          "https://a.test/p?x=1&y=2": () =>
+            new Response("ok", { status: 200 }),
+        });
+
+        const payload = await resolve(
+          "url=https://a.test/p?x=1&y=2&user-agent=ios&extract-response-body=true",
+        );
+
+        expect(payload.urls.normalized).toBe("https://a.test/p?x=1&y=2");
+        expect(payload.user_agent?.type).toBe("ios");
+      });
+
+      it("works when options come before the url", async () => {
+        installUpstreamMock({
+          "https://a.test/p?x=1&y=2": () =>
+            new Response("ok", { status: 200 }),
+        });
+
+        const payload = await resolve(
+          "user-agent=android&url=https://a.test/p?x=1&y=2",
+        );
+
+        expect(payload.urls.normalized).toBe("https://a.test/p?x=1&y=2");
+        expect(payload.user_agent?.type).toBe("android");
+      });
+
+      it("does not turn + into a space in unencoded URLs", async () => {
+        installUpstreamMock({
+          "https://a.test/search?q=a+b": () =>
+            new Response("ok", { status: 200 }),
+        });
+
+        const payload = await resolve("url=https://a.test/search?q=a+b");
+
+        expect(payload.urls.normalized).toBe("https://a.test/search?q=a+b");
+      });
+
+      it("does not re-attach extra params to a percent-encoded url", async () => {
+        installUpstreamMock({
+          "https://a.test/p?x=1": () => new Response("ok", { status: 200 }),
+        });
+
+        const payload = await resolve(
+          `url=${encodeURIComponent("https://a.test/p?x=1")}&utm_source=ignored`,
+        );
+
+        expect(payload.urls.normalized).toBe("https://a.test/p?x=1");
+      });
+
+      it("decodes a percent-encoded url as before", async () => {
+        installUpstreamMock({
+          "https://a.test/a%20b?q=a+b": () =>
+            new Response("ok", { status: 200 }),
+        });
+
+        const payload = await resolve(
+          `url=${encodeURIComponent("https://a.test/a%20b?q=a+b")}`,
+        );
+
+        expect(payload.urls.normalized).toBe("https://a.test/a%20b?q=a+b");
+      });
+    });
+
     it("accepts an uppercase http(s) scheme", async () => {
       installUpstreamMock({
         "https://upper.test/Path": () => new Response("ok", { status: 200 }),
