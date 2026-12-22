@@ -157,3 +157,8 @@ export function extractStopOnCrossDomainFlag(url: URL): boolean {
   const raw = url.searchParams.get("stop-on-cross-domain");
   return raw?.trim().toLowerCase() !== "false";
 }
+
+export function extractFollowMetaRefreshFlag(url: URL): boolean {
+  const raw = url.searchParams.get("follow-meta-refresh");
+  return raw?.trim().toLowerCase() === "true";
+}

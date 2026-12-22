@@ -3,6 +3,7 @@ import {
   extractDebugFlag,
   extractEnforceHttpSchemeFlag,
   extractExtractResponseBodyFlag,
+  extractFollowMetaRefreshFlag,
   extractStopOnCrossDomainFlag,
   extractUrl,
 } from "./request";
@@ -67,6 +68,7 @@ async function handleResolve(
   const enforceHttpScheme = extractEnforceHttpSchemeFlag(url);
   const extractResponseBody = extractExtractResponseBodyFlag(url);
   const stopOnCrossDomain = extractStopOnCrossDomainFlag(url);
+  const followMetaRefresh = extractFollowMetaRefreshFlag(url);
   const continueDomains = createContinueDomains(env.CONTINUE_HOP_DOMAINS);
   if (!target) {
     return json(
@@ -86,6 +88,7 @@ async function handleResolve(
         continueDomains,
         extractResponseBody,
         stopOnCrossDomain,
+        followMetaRefresh,
       ),
     ]);
     result["worker"] = workerInfo;

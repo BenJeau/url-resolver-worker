@@ -42,6 +42,7 @@ Query parameters (all optional except `url` on GET):
 | `user-agent`            | _(none)_ | Comma-separated ordered UA chain. Values: `ios`, `android`, `macos`, `windows`, `none` (case-insensitive). One random string per type is selected and reused across hops. `none` sends no `User-Agent` header. |
 | `enforce-http-scheme`   | `true`   | When `true`, UA retries continue until `Location` resolves to `http`/`https`. Set `false` to allow any scheme.                                                                                                 |
 | `stop-on-cross-domain`  | `true`   | When `true`, stop at cross-domain redirects outside the built-in shortener / `CONTINUE_HOP_DOMAINS` set. Set `false` to follow redirects to any host until another stop condition.                             |
+| `follow-meta-refresh`   | `false`  | Set `true` to treat `<meta http-equiv="refresh" content="N; url=...">` on an HTML 2xx response (no `Location` header, delay <= 10s, first 64 KiB scanned, http(s) targets only) as a redirect. The hop reports `redirect_type: "meta_refresh"`. |
 | `extract-response-body` | `false`  | Set `true` to include raw response body text in each `type=resolve` hop under `response.body`.                                                                                                                 |
 | `debug`                 | `false`  | Set `true` to resolve and include worker egress IP in `worker.ip`.                                                                                                                                             |
 
@@ -209,6 +210,7 @@ Each hop includes:
   - `request.url`: upstream URL requested for that hop.
   - `request.method`: `HEAD` or `GET` (the method that produced the hop result).
   - `next_url`: resolved `Location` URL (or `null`).
+  - `redirect_type`: `"meta_refresh"` when `next_url` came from an HTML meta refresh (`follow-meta-refresh=true`); absent for a normal `Location` redirect.
   - `status`: upstream response status for the hop.
   - `response.headers`: upstream response headers for the hop.
   - `response.body`: raw response body text (only present when `extract-response-body=true`), capped at 1 MiB.

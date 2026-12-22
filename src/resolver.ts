@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 
 import { ContinueDomains, isContinueDomain } from "./continue-hop-domains";
 import { extractEmbeddedDestination } from "./embedded-url";
+import { findMetaRefreshUrl, META_REFRESH_SCAN_BYTES } from "./meta-refresh";
 import { NormalizedTarget } from "./request";
 import {
   selectRandomUserAgents,
@@ -59,6 +60,8 @@ type ResolveHop = {
     user_agents?: AttemptedUserAgent[];
   };
   next_url: string | null;
+  /** How `next_url` was discovered; absent for a plain `Location` header. */
+  redirect_type?: "meta_refresh";
   status: number;
   timing_ms: number;
   response?: ResolveHopResponse;
@@ -97,6 +100,7 @@ const MOBILE_USER_AGENTS = new Set(["ios", "android"]);
 
 async function readCappedText(
   response: Response,
+  maxBytes = MAX_RESPONSE_BODY_BYTES,
 ): Promise<{ text: string; truncated: boolean }> {
   if (!response.body) return { text: "", truncated: false };
 
@@ -108,7 +112,7 @@ async function readCappedText(
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    const remaining = MAX_RESPONSE_BODY_BYTES - received;
+    const remaining = maxBytes - received;
     if (value.byteLength > remaining) {
       text += decoder.decode(value.subarray(0, remaining), { stream: true });
       truncated = true;
@@ -276,6 +280,7 @@ export async function resolveUrl(
   continueDomains: ContinueDomains,
   extractResponseBody = false,
   stopOnCrossDomain = true,
+  followMetaRefresh = false,
 ): Promise<ResolveResult> {
   const startedAt = performance.now();
   const hops: Array<ResolveHop | ExtractionHop> = [];
@@ -391,15 +396,42 @@ export async function resolveUrl(
     }
 
     const hopTimingMs = performance.now() - hopStartedAt;
-    const location = response.headers.get("location");
-    const nextUrl = location
+    let location = response.headers.get("location");
+    let nextUrl = location
       ? (resolveLocationUrl(location, current)?.toString() ?? null)
       : null;
+
+    // Optionally treat <meta http-equiv="refresh"> on an HTML 2xx page with no
+    // Location header as a redirect.
+    const scanForMetaRefresh =
+      followMetaRefresh &&
+      !location &&
+      response.status >= 200 &&
+      response.status < 300 &&
+      /\b(?:text\/html|application\/xhtml)/i.test(
+        response.headers.get("content-type") ?? "",
+      );
+
     let hopBody: string | undefined;
     let hopBodyTruncated = false;
-    if (extractResponseBody) {
-      ({ text: hopBody, truncated: hopBodyTruncated } =
-        await readCappedText(response));
+    let redirectType: "meta_refresh" | undefined;
+    if (extractResponseBody || scanForMetaRefresh) {
+      const { text, truncated } = await readCappedText(
+        response,
+        extractResponseBody ? MAX_RESPONSE_BODY_BYTES : META_REFRESH_SCAN_BYTES,
+      );
+      if (extractResponseBody) {
+        hopBody = text;
+        hopBodyTruncated = truncated;
+      }
+      if (scanForMetaRefresh) {
+        const target = findMetaRefreshUrl(text, current);
+        if (target) {
+          location = target.toString();
+          nextUrl = location;
+          redirectType = "meta_refresh";
+        }
+      }
     } else {
       await discardBody(response);
     }
@@ -414,6 +446,7 @@ export async function resolveUrl(
           attemptedUserAgents.length > 0 ? attemptedUserAgents : undefined,
       },
       next_url: nextUrl,
+      ...(redirectType && { redirect_type: redirectType }),
       status: response.status,
       timing_ms: hopTimingMs,
       response: {
