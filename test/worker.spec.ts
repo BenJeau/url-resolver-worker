@@ -1183,6 +1183,148 @@ describe("url-resolver worker", () => {
       expect(payload.redirects_followed).toBe(0);
     });
 
+    describe("follow-meta-refresh", () => {
+      const htmlPage = (target: string) =>
+        new Response(
+          `<html><head><meta http-equiv="refresh" content="0; url=${target}"></head></html>`,
+          { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+        );
+
+      it("ignores meta refresh by default", async () => {
+        const fetchMock = installUpstreamMock({
+          "https://meta.test/start": () => htmlPage("https://meta.test/next"),
+        });
+
+        const response = await SELF.fetch(
+          "https://resolver.test/?url=meta.test/start",
+        );
+        const payload = await response.json<ResolvePayload>();
+
+        expect(payload.stop_reason).toBe("non_redirect_status");
+        expect(payload.redirects_followed).toBe(0);
+        expect(payload.urls.destination).toBe("https://meta.test/start");
+        expect(
+          fetchMock.mock.calls.some(([input]) =>
+            String(input).endsWith("/next"),
+          ),
+        ).toBe(false);
+      });
+
+      it("follows a meta refresh when follow-meta-refresh=true", async () => {
+        installUpstreamMock({
+          "https://meta.test/start": () => htmlPage("/next"),
+          "https://meta.test/next": () => new Response("done", { status: 200 }),
+        });
+
+        const response = await SELF.fetch(
+          "https://resolver.test/?url=meta.test/start&follow-meta-refresh=true",
+        );
+        const payload = await response.json<ResolvePayload>();
+        const [first, second] = payload.hops as Array<
+          ResolveHopPayload & { redirect_type?: string }
+        >;
+
+        expect(payload.stop_reason).toBe("non_redirect_status");
+        expect(payload.redirects_followed).toBe(1);
+        expect(payload.urls.destination).toBe("https://meta.test/next");
+        expect(first.status).toBe(200);
+        expect(first.next_url).toBe("https://meta.test/next");
+        expect(first.redirect_type).toBe("meta_refresh");
+        expect(second.redirect_type).toBeUndefined();
+      });
+
+      it("chains meta refresh into normal redirects and still returns the body", async () => {
+        installUpstreamMock({
+          "https://meta.test/start": () => htmlPage("https://meta.test/hop"),
+          "https://meta.test/hop": () =>
+            new Response(null, {
+              status: 302,
+              headers: { location: "https://meta.test/final" },
+            }),
+          "https://meta.test/final": () => new Response("ok", { status: 200 }),
+        });
+
+        const response = await SELF.fetch(
+          "https://resolver.test/?url=meta.test/start&follow-meta-refresh=true&extract-response-body=true",
+        );
+        const payload = await response.json<ResolvePayload>();
+
+        expect(payload.redirects_followed).toBe(2);
+        expect(payload.urls.destination).toBe("https://meta.test/final");
+        expect(payload.hops[0]?.response?.body).toContain("http-equiv");
+      });
+
+      it("respects cross-domain stopping for meta refresh targets", async () => {
+        installUpstreamMock({
+          "https://meta.test/start": () => htmlPage("https://elsewhere.test/x"),
+        });
+
+        const response = await SELF.fetch(
+          "https://resolver.test/?url=meta.test/start&follow-meta-refresh=true",
+        );
+        const payload = await response.json<ResolvePayload>();
+
+        expect(payload.stop_reason).toBe("cross_domain_redirect");
+        expect(payload.urls.destination).toBe("https://elsewhere.test/x");
+      });
+
+      it("only scans HTML responses", async () => {
+        installUpstreamMock({
+          "https://meta.test/start": () =>
+            new Response(
+              '<meta http-equiv="refresh" content="0; url=https://meta.test/next">',
+              { status: 200, headers: { "content-type": "text/plain" } },
+            ),
+        });
+
+        const response = await SELF.fetch(
+          "https://resolver.test/?url=meta.test/start&follow-meta-refresh=true",
+        );
+        const payload = await response.json<ResolvePayload>();
+
+        expect(payload.stop_reason).toBe("non_redirect_status");
+        expect(payload.redirects_followed).toBe(0);
+      });
+
+      it("stops on a meta refresh loop", async () => {
+        installUpstreamMock({
+          "https://meta.test/start": () => htmlPage("https://meta.test/start"),
+        });
+
+        const response = await SELF.fetch(
+          "https://resolver.test/?url=meta.test/start&follow-meta-refresh=true",
+        );
+        const payload = await response.json<ResolvePayload>();
+
+        expect(payload.stop_reason).toBe("same_url_redirect");
+      });
+
+      it("follows a meta refresh from an earlier user-agent in the chain", async () => {
+        const iosUserAgents = new Set(userAgentPoolsFile.pools.ios);
+        installUpstreamMock({
+          "https://meta.test/start": (request) => {
+            const requestUserAgent = request.headers.get("user-agent") ?? "";
+            if (iosUserAgents.has(requestUserAgent)) {
+              return htmlPage("https://meta.test/next");
+            }
+            return new Response("blocked", { status: 403 });
+          },
+          "https://meta.test/next": () => new Response("done", { status: 200 }),
+        });
+
+        const response = await SELF.fetch(
+          "https://resolver.test/?url=meta.test/start&follow-meta-refresh=true&user-agent=ios,windows",
+        );
+        const payload = await response.json<ResolvePayload>();
+
+        expect(payload.stop_reason).toBe("non_redirect_status");
+        expect(payload.redirects_followed).toBe(1);
+        expect(payload.urls.destination).toBe("https://meta.test/next");
+        expect(payload.hops[0]?.request.user_agents?.[0]?.type).toBe("ios");
+        expect(payload.hops[0]?.redirect_type).toBe("meta_refresh");
+      });
+    });
+
     it("stops with max_hops_reached", async () => {
       const routes: Record<string, UpstreamHandler> = {};
       let current = "https://loop.test/start";
