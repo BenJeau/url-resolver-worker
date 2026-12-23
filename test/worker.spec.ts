@@ -359,6 +359,55 @@ describe("url-resolver worker", () => {
 
         expect(payload.urls.normalized).toBe("https://a.test/a%20b?q=a+b");
       });
+
+      it("does not re-attach later params to a path-only unencoded url", async () => {
+        installUpstreamMock({
+          "https://a.test/path": () => new Response("ok", { status: 200 }),
+        });
+
+        const payload = await resolve("url=https://a.test/path&_=123");
+
+        expect(payload.urls.normalized).toBe("https://a.test/path");
+      });
+
+      it("preserves + in a path-only unencoded url", async () => {
+        installUpstreamMock({
+          "https://a.test/a+b": () => new Response("ok", { status: 200 }),
+        });
+
+        const payload = await resolve("url=https://a.test/a+b");
+
+        expect(payload.urls.normalized).toBe("https://a.test/a+b");
+      });
+
+      it("keeps a nested url= inside an unencoded wrapper target", async () => {
+        installUpstreamMock({
+          "https://www.google.com/url?sa=t&url=https://dest.test/page": () =>
+            new Response("ok", { status: 200 }),
+          "https://dest.test/page": () => new Response("ok", { status: 200 }),
+        });
+
+        const payload = await resolve(
+          "url=https://www.google.com/url?sa=t&url=https://dest.test/page",
+        );
+
+        expect(payload.urls.normalized).toBe(
+          "https://www.google.com/url?sa=t&url=https://dest.test/page",
+        );
+      });
+
+      it("stops re-attaching at follow-meta-refresh", async () => {
+        installUpstreamMock({
+          "https://a.test/p?x=1&y=2": () =>
+            new Response("ok", { status: 200 }),
+        });
+
+        const payload = await resolve(
+          "url=https://a.test/p?x=1&y=2&follow-meta-refresh=true",
+        );
+
+        expect(payload.urls.normalized).toBe("https://a.test/p?x=1&y=2");
+      });
     });
 
     it("accepts an uppercase http(s) scheme", async () => {

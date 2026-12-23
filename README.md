@@ -70,7 +70,7 @@ curl -X POST "https://<your-worker>.workers.dev" \
 
 ### Input precedence and normalization
 
-- Query param `url` is checked first. A target pasted without percent-encoding still works: `/?url=https://a.com/p?x=1&y=2` resolves `https://a.com/p?x=1&y=2` (following `&` segments are kept until the first resolver option such as `user-agent=` or `debug=`, and `+` is not turned into a space). Percent-encoded values are decoded as usual and never get extra parameters re-attached.
+- Query param `url` is checked first. A target pasted without percent-encoding still works: `/?url=https://a.com/p?x=1&y=2` resolves `https://a.com/p?x=1&y=2` (following `&` segments are kept until the first resolver option such as `user-agent=` or `debug=`, a nested `url=` stays part of the target, and `+` is not turned into a space). Path-only unencoded targets do not absorb later `&` params. Percent-encoded values are decoded as usual and never get extra parameters re-attached.
 - If not provided, POST body is used.
 - If scheme is missing, `https://` is prepended. Only `http` and `https` are accepted (case-insensitive); other schemes such as `ftp://` or `mailto:` are rejected with `400`.
 - The URL (query value or POST body) may be at most 32,768 bytes (32 KiB); larger input is rejected with `413`.
