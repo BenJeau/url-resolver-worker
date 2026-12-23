@@ -64,6 +64,65 @@ async function readBodyText(request: Request): Promise<string> {
   return text + decoder.decode();
 }
 
+/**
+ * Query parameters the resolver itself understands. A later `url=` is not
+ * treated as an option: unencoded wrappers such as Google `/url?sa=t&url=`
+ * and Safe Links use that name for the destination.
+ */
+const RESOLVER_PARAMS = new Set([
+  "user-agent",
+  "debug",
+  "enforce-http-scheme",
+  "extract-response-body",
+  "stop-on-cross-domain",
+  "follow-meta-refresh",
+]);
+
+// A percent-encoded value (encodeURIComponent) never contains these literally.
+const UNENCODED_URL_PATTERN = /[/?:=]/;
+
+function paramName(segment: string): string {
+  const name = segment.split("=", 1)[0];
+  try {
+    return decodeURIComponent(name.replace(/\+/g, " ")).toLowerCase();
+  } catch {
+    return name.toLowerCase();
+  }
+}
+
+/**
+ * Reads the `url` query parameter, tolerating a target URL that was pasted in
+ * without percent-encoding, e.g. `/?url=https://a.com/p?x=1&y=2`.
+ *
+ * Browsers and `URLSearchParams` would split that at the first `&` and drop
+ * `y=2` (and also turn `+` into a space). When the raw value is clearly
+ * unencoded, `+` is preserved. Following `&` segments are re-attached only
+ * when the raw value already contains `?`, and only until the first resolver
+ * option. A later `url=` stays part of the target. Properly encoded values
+ * are decoded as usual.
+ */
+export function extractUrlParam(url: URL): string | null {
+  const segments = url.search.replace(/^\?/, "").split("&");
+  const index = segments.findIndex((segment) => paramName(segment) === "url");
+  if (index === -1) return null;
+
+  const raw = segments[index].slice(segments[index].indexOf("=") + 1);
+  if (!segments[index].includes("=") || !UNENCODED_URL_PATTERN.test(raw)) {
+    return url.searchParams.get("url");
+  }
+
+  // Re-attach only when the target already has a query string. Otherwise a
+  // trailing API or cache-buster param would be glued onto the path.
+  if (!raw.includes("?")) return raw;
+
+  const parts = [raw];
+  for (const segment of segments.slice(index + 1)) {
+    if (RESOLVER_PARAMS.has(paramName(segment))) break;
+    parts.push(segment);
+  }
+  return parts.join("&");
+}
+
 export async function extractUrl(
   request: Request,
   url: URL,
@@ -71,7 +130,7 @@ export async function extractUrl(
   const extractedUrl =
     request.method === "POST"
       ? await readBodyText(request)
-      : url.searchParams.get("url");
+      : extractUrlParam(url);
   if (!extractedUrl) return null;
   if (extractedUrl.length > MAX_URL_LENGTH) {
     throw new RequestError(413, "URL is too long.");
