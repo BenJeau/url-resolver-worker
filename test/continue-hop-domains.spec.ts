@@ -138,3 +138,21 @@ describe("extra shortener domains file", () => {
     expect([...domains]).toEqual([...domains].sort());
   });
 });
+
+describe("createContinueDomains two-set lookup", () => {
+  it("reuses the static built-in set directly when no custom domains are set", () => {
+    expect(createContinueDomains(null)).toBe(createContinueDomains(undefined));
+    expect(createContinueDomains("")).toBe(createContinueDomains("  , "));
+  });
+
+  it("keeps custom domains isolated from the static set and from each other", () => {
+    const a = createContinueDomains("only-a.test");
+    const b = createContinueDomains("only-b.test");
+    const base = createContinueDomains(null);
+    expect(a.has("only-a.test")).toBe(true);
+    expect(a.has("only-b.test")).toBe(false);
+    expect(b.has("only-b.test")).toBe(true);
+    expect(base.has("only-a.test")).toBe(false);
+    expect(a.has("youtu.be")).toBe(true);
+  });
+});
