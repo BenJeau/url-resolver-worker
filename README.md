@@ -72,7 +72,8 @@ curl -X POST "https://<your-worker>.workers.dev" \
 
 - Query param `url` is checked first.
 - If not provided, POST body is used.
-- If scheme is missing, `https://` is prepended.
+- If scheme is missing, `https://` is prepended. Only `http` and `https` are accepted (case-insensitive); other schemes such as `ftp://` or `mailto:` are rejected with `400`.
+- The URL (query value or POST body) may be at most 32,768 bytes (32 KiB); larger input is rejected with `413`.
 - See the [query parameters](#get-with-query-param) table for optional flags and defaults.
 - The worker includes a built-in URL shortener domain list (generated into `src/url-shortener-domains.json`) and continues across those domains automatically unless `stop-on-cross-domain=false`.
 
@@ -271,6 +272,7 @@ Vary: Origin                            (only for explicit origin lists)
 ## Error responses
 
 - `400`: missing or invalid URL input/request
+- `413`: URL or POST body is too large
 - `405`: unsupported HTTP method (only `GET` and `POST` are accepted)
 - `502`: upstream resolve/fetch error
 

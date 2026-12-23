@@ -1,4 +1,5 @@
 import {
+  RequestError,
   extractDebugFlag,
   extractEnforceHttpSchemeFlag,
   extractExtractResponseBodyFlag,
@@ -52,7 +53,15 @@ async function handleResolve(
     );
   }
 
-  const target = await extractUrl(request, url);
+  let target: Awaited<ReturnType<typeof extractUrl>>;
+  try {
+    target = await extractUrl(request, url);
+  } catch (error) {
+    if (error instanceof RequestError) {
+      return json({ error: error.message }, error.status, corsHeaders ?? {});
+    }
+    throw error;
+  }
   const userAgentTypes = extractUserAgentTypes(url);
   const debug = extractDebugFlag(url);
   const enforceHttpScheme = extractEnforceHttpSchemeFlag(url);

@@ -3,26 +3,79 @@ export type NormalizedTarget = {
   target: URL;
 };
 
+/** Longest accepted target URL (query string or POST body), in bytes. */
+export const MAX_URL_LENGTH = 32 * 1024;
+
+const SCHEME_PATTERN = /^([a-z][a-z0-9+.-]*):\/\//i;
+// "mailto:x", "javascript:x", "data:x", ... (but not "host:8080").
+const OPAQUE_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]*:(?!\/\/|\d)/i;
+
+/** Error that should be reported to the caller with a specific HTTP status. */
+export class RequestError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "RequestError";
+  }
+}
+
+/**
+ * Parses user input into an http(s) URL. A missing scheme defaults to
+ * `https://`; any other explicit scheme, or input that does not parse as a
+ * URL with a hostname, yields `null`.
+ */
 function normalizeTarget(raw: string): NormalizedTarget | null {
-  const normalized =
-    raw.startsWith("http://") || raw.startsWith("https://")
-      ? raw
-      : `https://${raw}`;
-  const target = new URL(normalized);
-  return { raw, target };
+  const scheme = raw.match(SCHEME_PATTERN)?.[1].toLowerCase();
+  if (scheme && scheme !== "http" && scheme !== "https") return null;
+  if (!scheme && OPAQUE_SCHEME_PATTERN.test(raw)) return null;
+
+  try {
+    const target = new URL(scheme ? raw : `https://${raw}`);
+    if (!target.hostname) return null;
+    return { raw, target };
+  } catch {
+    return null;
+  }
+}
+
+async function readBodyText(request: Request): Promise<string> {
+  const declaredLength = Number(request.headers.get("content-length"));
+  if (declaredLength > MAX_URL_LENGTH) {
+    throw new RequestError(413, "Request body is too large.");
+  }
+  if (!request.body) return "";
+
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let received = 0;
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.byteLength;
+    if (received > MAX_URL_LENGTH) {
+      await reader.cancel();
+      throw new RequestError(413, "Request body is too large.");
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
 }
 
 export async function extractUrl(
   request: Request,
   url: URL,
 ): Promise<NormalizedTarget | null> {
-  let extractedUrl = null;
-  if (request.method === "POST") {
-    extractedUrl = await request.text();
-  } else {
-    extractedUrl = url.searchParams.get("url");
-  }
+  const extractedUrl =
+    request.method === "POST"
+      ? await readBodyText(request)
+      : url.searchParams.get("url");
   if (!extractedUrl) return null;
+  if (extractedUrl.length > MAX_URL_LENGTH) {
+    throw new RequestError(413, "URL is too long.");
+  }
   return normalizeTarget(extractedUrl.trim());
 }
 

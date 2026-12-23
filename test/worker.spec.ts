@@ -251,6 +251,64 @@ describe("url-resolver worker", () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
+    it.each([
+      "http://",
+      "https://",
+      "http://exa mple.com",
+      "ftp://example.com/file",
+      "javascript://example.com/%0Aalert(1)",
+      "mailto:someone@example.com",
+      "https://[invalid",
+    ])("returns 400 instead of throwing for invalid url %j", async (input) => {
+      const fetchMock = installUpstreamMock({});
+
+      const get = await SELF.fetch(
+        `https://resolver.test/?url=${encodeURIComponent(input)}`,
+      );
+      const post = await SELF.fetch("https://resolver.test/", {
+        method: "POST",
+        body: input,
+      });
+
+      for (const response of [get, post]) {
+        const payload = await response.json<{ error: string }>();
+        expect(response.status).toBe(400);
+        expect(payload.error).toContain("Provide a valid URL");
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("accepts an uppercase http(s) scheme", async () => {
+      installUpstreamMock({
+        "https://upper.test/Path": () => new Response("ok", { status: 200 }),
+      });
+
+      const response = await SELF.fetch(
+        `https://resolver.test/?url=${encodeURIComponent("HTTPS://upper.test/Path")}`,
+      );
+      const payload = await response.json<ResolvePayload>();
+
+      expect(response.status).toBe(200);
+      expect(payload.urls.normalized).toBe("https://upper.test/Path");
+    });
+
+    it("returns 413 for oversized POST bodies and URLs", async () => {
+      const fetchMock = installUpstreamMock({});
+      const huge = `https://example.test/${"a".repeat(32 * 1024 + 500)}`;
+
+      const post = await SELF.fetch("https://resolver.test/", {
+        method: "POST",
+        body: huge,
+      });
+      const get = await SELF.fetch(
+        `https://resolver.test/?url=${encodeURIComponent(huge)}`,
+      );
+
+      expect(post.status).toBe(413);
+      expect(get.status).toBe(413);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
     it.each(["PATCH", "PUT", "DELETE"] as const)(
       "returns 405 for unsupported %s requests",
       async (method) => {
