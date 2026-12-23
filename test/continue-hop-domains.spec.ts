@@ -1,4 +1,9 @@
 import { describe, expect, it } from "vitest";
+import {
+  isPublicSuffix,
+  parsePublicSuffixList,
+  toAsciiHostname,
+} from "../scripts/lib/public-suffix.mjs";
 import extraDomainsFile from "../src/extra-shortener-domains.json";
 import {
   createContinueDomains,
@@ -61,6 +66,63 @@ describe("normalizeDomain", () => {
   it("returns null for blank input", () => {
     expect(normalizeDomain("  ")).toBeNull();
     expect(normalizeDomain("*.")).toBeNull();
+  });
+
+  it("converts Unicode/IDN domains to ASCII Punycode to match URL#hostname", () => {
+    const normalized = normalizeDomain("München.test");
+    expect(normalized).toBe("xn--mnchen-3ya.test");
+
+    const domains = createContinueDomains("münchen.test");
+    expect(
+      isContinueDomain(domains, new URL("https://go.münchen.test/a").hostname),
+    ).toBe(true);
+  });
+});
+
+describe("public suffix list filtering", () => {
+  const samplePsl = parsePublicSuffixList(`
+// ===BEGIN ICANN DOMAINS===
+com
+co.uk
+gov.tw
+*.ck
+!www.ck
+bücher.de
+// ===END ICANN DOMAINS===
+// ===BEGIN PRIVATE DOMAINS===
+ju.mp
+// ===END PRIVATE DOMAINS===
+`);
+
+  it("flags bare TLDs, ICANN multi-level suffixes, wildcards and IDN suffixes", () => {
+    expect(isPublicSuffix("com", samplePsl)).toBe(true);
+    expect(isPublicSuffix("co.uk", samplePsl)).toBe(true);
+    expect(isPublicSuffix("gov.tw", samplePsl)).toBe(true);
+    expect(isPublicSuffix("anything.ck", samplePsl)).toBe(true);
+    expect(isPublicSuffix("bücher.de", samplePsl)).toBe(true);
+    expect(isPublicSuffix("xn--bcher-kva.de", samplePsl)).toBe(true);
+  });
+
+  it("allows normal domains, PSL exceptions and private-section entries", () => {
+    expect(isPublicSuffix("bit.ly", samplePsl)).toBe(false);
+    expect(isPublicSuffix("www.ck", samplePsl)).toBe(false);
+    expect(isPublicSuffix("ju.mp", samplePsl)).toBe(false);
+  });
+
+  it("converts IDN hostnames to ASCII Punycode", () => {
+    expect(toAsciiHostname("München.de.")).toBe("xn--mnchen-3ya.de");
+  });
+});
+
+describe("generated shortener domains file", () => {
+  it("contains only ASCII hostnames and excludes ICANN public suffixes", () => {
+    const domains = new Set(shortenerDomainsFile.domains);
+    expect(domains.has("gov.tw")).toBe(false);
+    expect(domains.has("net.ms")).toBe(false);
+    expect(domains.has("x.se")).toBe(false);
+    for (const domain of domains) {
+      expect(domain).toMatch(/^[\x00-\x7f]+$/);
+    }
   });
 });
 

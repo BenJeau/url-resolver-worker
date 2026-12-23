@@ -376,11 +376,11 @@ To refresh the static shortener domain JSON from all configured sources (see `SO
 npm run generate-url-shortener-domains
 ```
 
-This updates `src/url-shortener-domains.json` (the sorted, de-duplicated union of every source). The script fails instead of overwriting the file if a source is unreachable or returns suspiciously few domains. Runtime requests read this file directly (no per-request list fetch).
+This updates `src/url-shortener-domains.json` (the sorted, de-duplicated, ASCII/Punycode union of every source). During generation, the script also fetches the live [Mozilla Public Suffix List](https://publicsuffix.org/list/public_suffix_list.dat) and strips out any ICANN public suffixes (such as `gov.tw`, `co.uk`, `net.ms`, `x.se`, and newly delegated TLDs) so subdomain matching can never over-match an entire registry suffix. The script fails instead of overwriting the file if a source or the Public Suffix List is unreachable or returns suspiciously few entries. Runtime requests read this file directly (no per-request list fetch).
 
 Domains the public lists miss (for example `vm.tiktok.com`, `l.facebook.com`) belong in `src/extra-shortener-domains.json`. That file is hand-maintained, merged with the generated list at runtime, and never overwritten by the generator. Subdomains of listed domains match automatically, so list `example.com` rather than every `x.example.com`.
 
-Source licenses: PeterDaveHello/url-shorteners is CC-BY-SA-4.0, HaGeZi is GPL-3.0, and sambokai/ShortURL-Services-List is MIT.
+See [License & Third-Party Data](#license--third-party-data) for the licenses of the upstream lists.
 
 ## Update both data files
 
@@ -408,6 +408,12 @@ This keeps the `Env` types in sync with runtime config and prevents stale type e
 wrangler deploy
 ```
 
-## License
+## License & Third-Party Data
 
-This project is licensed under the terms of the [MIT License](LICENSE)
+- **Source code:** All Worker source code, scripts, web UI, and tests in this repository are licensed under the [MIT License](LICENSE).
+- **Generated `src/url-shortener-domains.json`:** This generated data file compiles domain lists from third-party upstream projects and is subject to their respective licenses rather than the repository's MIT License:
+  - [PeterDaveHello/url-shorteners](https://github.com/PeterDaveHello/url-shorteners) — `CC-BY-SA-4.0`
+  - [hagezi/dns-blocklists](https://github.com/hagezi/dns-blocklists) (URL shortener list) — `GPL-3.0`
+  - [sambokai/ShortURL-Services-List](https://github.com/sambokai/ShortURL-Services-List) — `MIT`
+  - [Mozilla Public Suffix List](https://publicsuffix.org/) (`MPL-2.0`) is fetched only at generation time to exclude public suffixes and is not redistributed in this repository.
+- **Generated `src/user-agent-pools.json`:** Compiled from [microlink.io / top-user-agents](https://github.com/microlinkhq/top-user-agents) (`MIT`) and [jnrbsn/user-agents](https://github.com/jnrbsn/user-agents) (`MIT`).

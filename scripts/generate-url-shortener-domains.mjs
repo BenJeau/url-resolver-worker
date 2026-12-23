@@ -2,6 +2,14 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  isPublicSuffix,
+  MIN_PUBLIC_SUFFIXES,
+  parsePublicSuffixList,
+  PUBLIC_SUFFIX_LIST_URL,
+  toAsciiHostname,
+} from "./lib/public-suffix.mjs";
+
 // Every source is merged (union) into one list. The goal is to recognise as
 // many URL shorteners / link redirectors as possible, so coverage beats
 // precision here. Hand-maintained additions live in
@@ -30,13 +38,14 @@ const SOURCES = [
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const outputPath = path.resolve(scriptDir, "../src/url-shortener-domains.json");
 
-const DOMAIN_PATTERN =
-  /^(?:[a-z0-9\u00a1-\uffff](?:[a-z0-9\u00a1-\uffff-]{0,61}[a-z0-9\u00a1-\uffff])?\.)+[a-z0-9\u00a1-\uffff-]{2,63}$/;
+const ASCII_DOMAIN_PATTERN =
+  /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/;
 
 /**
  * Accepts the line formats found in public lists: plain domains, `*.domain`
  * wildcards, hosts-file lines (`0.0.0.0 domain`), CSV rows with trailing
- * commas, and URLs. Returns a lowercase hostname or null.
+ * commas, URLs, and Unicode/IDN hostnames. Returns a canonical lowercase
+ * ASCII (Punycode) hostname or null.
  */
 export function normalizeDomain(rawLine) {
   let value = rawLine.split(/[#!]/)[0].trim().toLowerCase();
@@ -51,10 +60,11 @@ export function normalizeDomain(rawLine) {
   value = value.split(/[/?#:]/)[0];
   value = value.replace(/^\*\./, "").replace(/^\.+|\.+$/g, "");
 
-  if (!DOMAIN_PATTERN.test(value)) return null;
+  const ascii = toAsciiHostname(value);
+  if (!ascii || !ASCII_DOMAIN_PATTERN.test(ascii)) return null;
   // Skip raw IPv4 addresses and the CSV header row.
-  if (/^\d+(?:\.\d+){3}$/.test(value)) return null;
-  return value;
+  if (/^\d+(?:\.\d+){3}$/.test(ascii)) return null;
+  return ascii;
 }
 
 export function parseDomains(payload) {
@@ -66,7 +76,24 @@ export function parseDomains(payload) {
   return domains;
 }
 
-async function fetchSource(source) {
+async function fetchPublicSuffixList() {
+  const response = await fetch(PUBLIC_SUFFIX_LIST_URL);
+  if (!response.ok) {
+    throw new Error(
+      `Failed to fetch Mozilla Public Suffix List ${PUBLIC_SUFFIX_LIST_URL} (${response.status})`,
+    );
+  }
+
+  const psl = parsePublicSuffixList(await response.text());
+  if (psl.exact.size < MIN_PUBLIC_SUFFIXES) {
+    throw new Error(
+      `Mozilla Public Suffix List returned only ${psl.exact.size} ICANN suffixes (expected at least ${MIN_PUBLIC_SUFFIXES}); refusing to overwrite the list`,
+    );
+  }
+  return psl;
+}
+
+async function fetchSource(source, psl) {
   const response = await fetch(source.url);
   if (!response.ok) {
     throw new Error(
@@ -74,21 +101,36 @@ async function fetchSource(source) {
     );
   }
 
-  const domains = parseDomains(await response.text());
+  const rawDomains = parseDomains(await response.text());
+  const domains = new Set();
+  const skippedPublicSuffixes = [];
+  for (const domain of rawDomains) {
+    if (isPublicSuffix(domain, psl)) {
+      skippedPublicSuffixes.push(domain);
+      continue;
+    }
+    domains.add(domain);
+  }
+
   if (domains.size < source.minDomains) {
     throw new Error(
       `${source.name} returned only ${domains.size} domains (expected at least ${source.minDomains}); refusing to overwrite the list`,
     );
   }
-  return domains;
+  return { domains, skippedPublicSuffixes };
 }
 
 async function main() {
+  const psl = await fetchPublicSuffixList();
+  console.log(
+    `Mozilla Public Suffix List: ${psl.exact.size} exact, ${psl.wildcards.size} wildcard ICANN rules`,
+  );
+
   const merged = new Set();
   const sources = [];
 
   for (const source of SOURCES) {
-    const domains = await fetchSource(source);
+    const { domains, skippedPublicSuffixes } = await fetchSource(source, psl);
     const unique = [...domains].filter((domain) => !merged.has(domain)).length;
     for (const domain of domains) merged.add(domain);
     sources.push({
@@ -98,7 +140,13 @@ async function main() {
       domains: domains.size,
       unique_domains: unique,
     });
-    console.log(`${source.name}: ${domains.size} domains (+${unique} new)`);
+    const skippedNote =
+      skippedPublicSuffixes.length > 0
+        ? ` (skipped ${skippedPublicSuffixes.length} public suffixes: ${skippedPublicSuffixes.join(", ")})`
+        : "";
+    console.log(
+      `${source.name}: ${domains.size} domains (+${unique} new)${skippedNote}`,
+    );
   }
 
   const domains = [...merged].sort();

@@ -6,14 +6,24 @@ const BUILTIN_SHORTENER_DOMAINS = new Set([
   ...extraDomainsFile.domains,
 ]);
 
-/** Lowercases, trims and strips `*.`/leading and trailing dots. */
+/**
+ * Lowercases, trims, strips `*.`/leading and trailing dots, and converts
+ * Unicode/IDN hostnames to ASCII Punycode so entries match `URL#hostname`.
+ */
 export function normalizeDomain(raw: string): string | null {
-  const normalized = raw
+  const cleaned = raw
     .trim()
     .toLowerCase()
     .replace(/^\*\./, "")
     .replace(/^\.+|\.+$/g, "");
-  return normalized || null;
+  if (!cleaned) return null;
+
+  try {
+    const ascii = new URL(`https://${cleaned}`).hostname.replace(/\.$/, "");
+    return ascii || null;
+  } catch {
+    return null;
+  }
 }
 
 export function createContinueDomains(
