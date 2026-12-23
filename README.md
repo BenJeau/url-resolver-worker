@@ -144,7 +144,7 @@ Example shape:
 - Per-hop upstream timeout: configurable via `UPSTREAM_TIMEOUT_MS` (default `8000`)
 - Method used for hop fetches: `HEAD` first, falling back to `GET` when `HEAD` has no `Location` header (or fails/times out)
 - Optional upstream user agent pool/chain via `?user-agent=<type>` or `?user-agent=<type1,type2,...>` where type is one of `ios`, `android`, `macos`, `windows`, `none`
-- User-agent pools are pre-generated into `src/user-agent-pools.json` from Microlink's `user` list (`https://microlink.io/user-agents.json`). Only mainstream browsers (Chrome, Edge, Firefox, Safari, Chrome on iOS) within a few major versions of the newest release are kept; webviews, Electron apps, Opera/Yandex/Samsung variants, spoofed legacy tokens and stale versions are dropped. Repeated types in `?user-agent=` (e.g. `ios,ios`) are collapsed so no attempt is wasted.
+- User-agent pools are pre-generated into `src/user-agent-pools.json` from Microlink's `user` list (`https://microlink.io/user-agents.json`) and `jnrbsn/user-agents` (`https://raw.githubusercontent.com/jnrbsn/user-agents/main/user-agents.json`). Only mainstream browsers (Chrome, Edge, Firefox, Safari, Chrome on iOS) within a few major versions of the newest release are kept; webviews, Electron apps, Opera/Yandex/Samsung variants, spoofed legacy tokens and stale versions are dropped. Repeated types in `?user-agent=` (e.g. `ios,ios`) are collapsed so no attempt is wasted.
 - URL shortener continue domains are pre-generated into `src/url-shortener-domains.json` from HaGeZi's list (`https://raw.githubusercontent.com/hagezi/dns-blocklists/refs/heads/main/wildcard/urlshortener-onlydomains.txt`)
 - Worker egress IP lookup is only executed when `?debug=true`; otherwise `worker.ip` is `null`.
 - Redirects are only followed while host remains equal to the initial normalized host, unless `stop-on-cross-domain=false`
@@ -356,7 +356,7 @@ Smoke samples come from the research doc. Optional cases are marked skipped on f
 
 ## Generate User-Agent Pools
 
-To refresh the static user-agent pools JSON from Microlink:
+To refresh the static user-agent pools JSON from Microlink and `jnrbsn/user-agents`:
 
 ```bash
 npm run generate-user-agents

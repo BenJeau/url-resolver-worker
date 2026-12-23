@@ -7,7 +7,35 @@ import {
   MIN_POOL_SIZE,
 } from "./lib/user-agents.mjs";
 
-const SOURCE_URL = "https://microlink.io/user-agents.json";
+const SOURCES = [
+  {
+    name: "microlink.io",
+    url: "https://microlink.io/user-agents.json",
+    extract: (payload) => {
+      if (!payload || typeof payload !== "object" || !Array.isArray(payload.user)) {
+        throw new Error("Invalid response payload from microlink.io");
+      }
+      return {
+        userAgents: payload.user,
+        updatedAt:
+          typeof payload.updatedAt === "number" ? payload.updatedAt : null,
+      };
+    },
+  },
+  {
+    name: "jnrbsn/user-agents",
+    url: "https://raw.githubusercontent.com/jnrbsn/user-agents/main/user-agents.json",
+    extract: (payload) => {
+      if (!Array.isArray(payload)) {
+        throw new Error("Invalid response payload from jnrbsn/user-agents");
+      }
+      return {
+        userAgents: payload,
+        updatedAt: null,
+      };
+    },
+  },
+];
 const IOS_PATTERN = /iPhone|iPad|iPod/i;
 const ANDROID_PATTERN = /Android/i;
 const MAC_PATTERN = /Macintosh|Mac OS X/i;
@@ -67,26 +95,50 @@ function buildPools(userAgents) {
   return pools;
 }
 
-async function main() {
-  const response = await fetch(SOURCE_URL);
+async function fetchSource(source) {
+  const response = await fetch(source.url);
   if (!response.ok) {
-    throw new Error(`Failed to fetch ${SOURCE_URL} (${response.status})`);
+    throw new Error(
+      `Failed to fetch ${source.name} (${source.url}: ${response.status})`,
+    );
   }
 
-  const source = await response.json();
-  if (!source || typeof source !== "object") {
-    throw new Error("Invalid response payload from Microlink");
+  const data = await response.json();
+  const { userAgents, updatedAt } = source.extract(data);
+  if (userAgents.length === 0) {
+    throw new Error(`${source.name} returned 0 user agents`);
   }
 
-  const userAgents = Array.isArray(source.user) ? source.user : [];
-  const pools = buildPools(userAgents);
+  return {
+    name: source.name,
+    url: source.url,
+    updated_at: updatedAt,
+    user_agents: userAgents.length,
+    userAgents,
+  };
+}
+
+async function main() {
+  const allUserAgents = [];
+  const sources = [];
+
+  for (const source of SOURCES) {
+    const result = await fetchSource(source);
+    allUserAgents.push(...result.userAgents);
+    sources.push({
+      name: result.name,
+      url: result.url,
+      user_agents: result.user_agents,
+      ...(result.updated_at !== null && { updated_at: result.updated_at }),
+    });
+  }
+
+  const pools = buildPools(allUserAgents);
 
   const payload = {
-    source_url: SOURCE_URL,
-    source_updated_at:
-      typeof source.updatedAt === "number" ? source.updatedAt : null,
     generated_at: new Date().toISOString(),
-    total_source_user_agents: userAgents.length,
+    total_source_user_agents: allUserAgents.length,
+    sources,
     pools,
   };
 
