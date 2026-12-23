@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 
+import { isContinueDomain } from "./continue-hop-domains";
 import { extractEmbeddedDestination } from "./embedded-url";
 import { NormalizedTarget } from "./request";
 import {
@@ -175,7 +176,7 @@ function canFollowAcrossDomain(
   return (
     !stopOnCrossDomain ||
     isEquivalentDomain(originHost, target.hostname) ||
-    continueDomains.has(canonicalHostnameForDomainMatch(target.hostname))
+    isContinueDomain(continueDomains, target.hostname)
   );
 }
 
