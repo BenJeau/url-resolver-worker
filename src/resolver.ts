@@ -43,7 +43,12 @@ type UserAgentRetryDetails = {
 type ResolveHopResponse = {
   headers: HeaderMap;
   body?: string;
+  /** Present and true when `body` was cut at MAX_RESPONSE_BODY_BYTES. */
+  body_truncated?: true;
 };
+
+/** Largest response body returned when `extract-response-body=true`. */
+export const MAX_RESPONSE_BODY_BYTES = 1024 * 1024;
 
 type ResolveHop = {
   type: "resolve";
@@ -89,6 +94,41 @@ const APP_STORE_HOSTNAMES = new Set([
 ]);
 const MOBILE_USER_AGENTS = new Set(["ios", "android"]);
 
+async function readCappedText(
+  response: Response,
+): Promise<{ text: string; truncated: boolean }> {
+  if (!response.body) return { text: "", truncated: false };
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let received = 0;
+  let text = "";
+  let truncated = false;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const remaining = MAX_RESPONSE_BODY_BYTES - received;
+    if (value.byteLength > remaining) {
+      text += decoder.decode(value.subarray(0, remaining), { stream: true });
+      truncated = true;
+      await reader.cancel();
+      break;
+    }
+    received += value.byteLength;
+    text += decoder.decode(value, { stream: true });
+  }
+  return { text: text + decoder.decode(), truncated };
+}
+
+/** Releases the connection for a response whose body we will not read. */
+async function discardBody(response: Response): Promise<void> {
+  try {
+    await response.body?.cancel();
+  } catch {
+    // Already consumed or errored; nothing to release.
+  }
+}
+
 function headersToObject(headers: Headers): HeaderMap {
   return Object.fromEntries(headers.entries());
 }
@@ -123,6 +163,19 @@ function isEquivalentDomain(originHost: string, nextHost: string): boolean {
   return (
     canonicalHostnameForDomainMatch(originHost) ===
     canonicalHostnameForDomainMatch(nextHost)
+  );
+}
+
+function canFollowAcrossDomain(
+  target: URL,
+  originHost: string,
+  continueDomains: ReadonlySet<string>,
+  stopOnCrossDomain: boolean,
+): boolean {
+  return (
+    !stopOnCrossDomain ||
+    isEquivalentDomain(originHost, target.hostname) ||
+    continueDomains.has(canonicalHostnameForDomainMatch(target.hostname))
   );
 }
 
@@ -206,6 +259,7 @@ async function fetchHopWithHeadGetFallback(
     if (!shouldFallbackHeadToGet(headResponse)) {
       return { response: headResponse, method: "HEAD" };
     }
+    await discardBody(headResponse);
   } catch {
     // HEAD failed or timed out; retry with GET.
   }
@@ -224,13 +278,16 @@ export async function resolveUrl(
 ): Promise<ResolveResult> {
   const startedAt = performance.now();
   const hops: Array<ResolveHop | ExtractionHop> = [];
-  const originHost = url.target.hostname.toLowerCase();
   const selectedUserAgents = selectRandomUserAgents(userAgentTypes);
   const userAgentsToTry: Array<SelectedUserAgent | null> =
     selectedUserAgents.length > 0 ? selectedUserAgents : [null];
   const initialExtraction = extractEmbeddedDestination(url.target);
   let current = initialExtraction.destination;
   let embeddedUrlRule = initialExtraction.ruleId;
+  // The origin is the first real destination: when the input was a wrapper
+  // (e.g. l.facebook.com/l.php?u=...), traversal is bounded by the wrapped
+  // site rather than the wrapper's own host.
+  const originHost = current.hostname.toLowerCase();
   for (const hop of initialExtraction.hops) {
     hops.push({
       type: "extraction",
@@ -275,6 +332,7 @@ export async function resolveUrl(
             : null;
 
         if (retryDetails) {
+          await discardBody(candidateResponse);
           if (attemptedUserAgent) {
             attemptedUserAgent.retry_reason = retryDetails.reason;
             attemptedUserAgent.resolved_url = retryDetails.resolved_url;
@@ -336,7 +394,14 @@ export async function resolveUrl(
     const nextUrl = location
       ? (resolveLocationUrl(location, current)?.toString() ?? null)
       : null;
-    const hopBody = extractResponseBody ? await response.text() : undefined;
+    let hopBody: string | undefined;
+    let hopBodyTruncated = false;
+    if (extractResponseBody) {
+      ({ text: hopBody, truncated: hopBodyTruncated } =
+        await readCappedText(response));
+    } else {
+      await discardBody(response);
+    }
 
     status = response.status;
     hops.push({
@@ -353,6 +418,7 @@ export async function resolveUrl(
       response: {
         headers: headersToObject(response.headers),
         ...(hopBody !== undefined && { body: hopBody }),
+        ...(hopBodyTruncated && { body_truncated: true as const }),
       },
     });
 
@@ -370,21 +436,50 @@ export async function resolveUrl(
       break;
     }
 
-    const next = new URL(nextUrl);
+    let next = new URL(nextUrl);
 
     if (next.toString() === current.toString()) {
       stopReason = "same_url_redirect";
       break;
     }
 
+    // A link wrapper (l.facebook.com/l.php?u=..., google.com/url?q=...) is
+    // never fetched when the URL it wraps is somewhere we would follow anyway.
+    // Otherwise it is left as-is: traversal stops here and the final
+    // extraction below reports the wrapped URL as the destination.
+    const unwrapped = extractEmbeddedDestination(next);
+    const isWrapper = unwrapped.hops.length > 0;
+    const unwrappedFollowable =
+      isWrapper &&
+      canFollowAcrossDomain(
+        unwrapped.destination,
+        originHost,
+        continueDomains,
+        stopOnCrossDomain,
+      );
+    if (unwrappedFollowable) {
+      for (const hop of unwrapped.hops) {
+        hops.push({
+          type: "extraction",
+          next_url: hop.next_url,
+          rule_id: hop.rule_id,
+        });
+      }
+      embeddedUrlRule = unwrapped.ruleId;
+      next = unwrapped.destination;
+      if (next.toString() === current.toString()) {
+        stopReason = "same_url_redirect";
+        break;
+      }
+    }
+
     redirectsFollowed += 1;
-    const shouldContinueAcrossDomain = continueDomains.has(
-      canonicalHostnameForDomainMatch(next.hostname),
-    );
+
+    // Never fetch a wrapper whose wrapped destination is cross-domain (even if
+    // the wrapper host itself matches originHost or continueDomains).
     if (
-      stopOnCrossDomain &&
-      !isEquivalentDomain(originHost, next.hostname) &&
-      !shouldContinueAcrossDomain
+      (isWrapper && !unwrappedFollowable) ||
+      !canFollowAcrossDomain(next, originHost, continueDomains, stopOnCrossDomain)
     ) {
       stopReason = "cross_domain_redirect";
       current = next;
