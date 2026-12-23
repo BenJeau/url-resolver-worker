@@ -25,7 +25,8 @@ function decodeBasicEntities(value: string): string {
  * none (or the delay is too long to be a redirect).
  */
 export function findMetaRefreshUrl(html: string, base: URL): URL | null {
-  for (const tag of html.matchAll(META_TAG_PATTERN)) {
+  const markup = html.replace(/<!--[\s\S]*?-->/g, "");
+  for (const tag of markup.matchAll(META_TAG_PATTERN)) {
     if (!HTTP_EQUIV_REFRESH.test(tag[0])) continue;
 
     const attribute = tag[0].match(CONTENT_ATTRIBUTE);

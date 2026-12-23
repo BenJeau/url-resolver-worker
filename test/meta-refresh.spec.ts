@@ -29,6 +29,10 @@ describe("findMetaRefreshUrl", () => {
     ["javascript: scheme", '<meta http-equiv="refresh" content="0; url=javascript:alert(1)">'],
     ["data: scheme", '<meta http-equiv="refresh" content="0; url=data:text/html,hi">'],
     ["empty target", '<meta http-equiv="refresh" content="0; url=">'],
+    [
+      "commented-out tag",
+      '<!-- <meta http-equiv="refresh" content="0; url=https://dest.test/a"> -->',
+    ],
   ])("returns null for %s", (_name, html) => {
     expect(find(html)).toBeNull();
   });

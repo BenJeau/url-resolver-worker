@@ -1298,6 +1298,31 @@ describe("url-resolver worker", () => {
 
         expect(payload.stop_reason).toBe("same_url_redirect");
       });
+
+      it("follows a meta refresh from an earlier user-agent in the chain", async () => {
+        const iosUserAgents = new Set(userAgentPoolsFile.pools.ios);
+        installUpstreamMock({
+          "https://meta.test/start": (request) => {
+            const requestUserAgent = request.headers.get("user-agent") ?? "";
+            if (iosUserAgents.has(requestUserAgent)) {
+              return htmlPage("https://meta.test/next");
+            }
+            return new Response("blocked", { status: 403 });
+          },
+          "https://meta.test/next": () => new Response("done", { status: 200 }),
+        });
+
+        const response = await SELF.fetch(
+          "https://resolver.test/?url=meta.test/start&follow-meta-refresh=true&user-agent=ios,windows",
+        );
+        const payload = await response.json<ResolvePayload>();
+
+        expect(payload.stop_reason).toBe("non_redirect_status");
+        expect(payload.redirects_followed).toBe(1);
+        expect(payload.urls.destination).toBe("https://meta.test/next");
+        expect(payload.hops[0]?.request.user_agents?.[0]?.type).toBe("ios");
+        expect(payload.hops[0]?.redirect_type).toBe("meta_refresh");
+      });
     });
 
     it("stops with max_hops_reached", async () => {

@@ -188,6 +188,25 @@ function shouldFallbackHeadToGet(response: Response): boolean {
   return !response.headers.get("location");
 }
 
+function isHtmlResponse(response: Response): boolean {
+  return /\b(?:text\/html|application\/xhtml)/i.test(
+    response.headers.get("content-type") ?? "",
+  );
+}
+
+function canScanMetaRefresh(
+  followMetaRefresh: boolean,
+  response: Response,
+): boolean {
+  return (
+    followMetaRefresh &&
+    !response.headers.get("location") &&
+    response.status >= 200 &&
+    response.status < 300 &&
+    isHtmlResponse(response)
+  );
+}
+
 function getUserAgentRetryReason(
   response: Response,
   currentUrl: URL,
@@ -311,6 +330,8 @@ export async function resolveUrl(
     const hopStartedAt = performance.now();
     let response: Response | null = null;
     let hopMethod: HopMethod = "GET";
+    let scannedBody: { text: string; truncated: boolean } | null = null;
+    let scannedMetaTarget: URL | null = null;
     const attemptedUserAgents: AttemptedUserAgent[] = [];
 
     for (let attempt = 0; attempt < userAgentsToTry.length; attempt += 1) {
@@ -336,6 +357,33 @@ export async function resolveUrl(
                 enforceHttpScheme,
               )
             : null;
+
+        // A 200 HTML page can still be a meta-refresh redirect. Scan it
+        // before treating the missing Location as a reason to try the next UA.
+        if (
+          retryDetails?.reason === "non_redirect_status" &&
+          canScanMetaRefresh(followMetaRefresh, candidateResponse)
+        ) {
+          const scanned = await readCappedText(
+            candidateResponse,
+            extractResponseBody
+              ? MAX_RESPONSE_BODY_BYTES
+              : META_REFRESH_SCAN_BYTES,
+          );
+          const metaTarget = findMetaRefreshUrl(scanned.text, current);
+          if (metaTarget) {
+            scannedBody = scanned;
+            scannedMetaTarget = metaTarget;
+            response = candidateResponse;
+            userAgent = candidateUserAgent
+              ? {
+                  type: candidateUserAgent.type,
+                  value: candidateUserAgent.value,
+                }
+              : null;
+            break;
+          }
+        }
 
         if (retryDetails) {
           await discardBody(candidateResponse);
@@ -403,19 +451,22 @@ export async function resolveUrl(
 
     // Optionally treat <meta http-equiv="refresh"> on an HTML 2xx page with no
     // Location header as a redirect.
-    const scanForMetaRefresh =
-      followMetaRefresh &&
-      !location &&
-      response.status >= 200 &&
-      response.status < 300 &&
-      /\b(?:text\/html|application\/xhtml)/i.test(
-        response.headers.get("content-type") ?? "",
-      );
+    const scanForMetaRefresh = canScanMetaRefresh(followMetaRefresh, response);
 
     let hopBody: string | undefined;
     let hopBodyTruncated = false;
     let redirectType: "meta_refresh" | undefined;
-    if (extractResponseBody || scanForMetaRefresh) {
+    if (scannedBody) {
+      if (extractResponseBody) {
+        hopBody = scannedBody.text;
+        hopBodyTruncated = scannedBody.truncated;
+      }
+      if (scannedMetaTarget) {
+        location = scannedMetaTarget.toString();
+        nextUrl = location;
+        redirectType = "meta_refresh";
+      }
+    } else if (extractResponseBody || scanForMetaRefresh) {
       const { text, truncated } = await readCappedText(
         response,
         extractResponseBody ? MAX_RESPONSE_BODY_BYTES : META_REFRESH_SCAN_BYTES,
