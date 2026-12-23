@@ -294,7 +294,7 @@ describe("url-resolver worker", () => {
 
     it("returns 413 for oversized POST bodies and URLs", async () => {
       const fetchMock = installUpstreamMock({});
-      const huge = `https://example.test/${"a".repeat(9000)}`;
+      const huge = `https://example.test/${"a".repeat(32 * 1024 + 500)}`;
 
       const post = await SELF.fetch("https://resolver.test/", {
         method: "POST",

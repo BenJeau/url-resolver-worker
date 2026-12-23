@@ -4,7 +4,7 @@ export type NormalizedTarget = {
 };
 
 /** Longest accepted target URL (query string or POST body), in bytes. */
-export const MAX_URL_LENGTH = 8192;
+export const MAX_URL_LENGTH = 32 * 1024;
 
 const SCHEME_PATTERN = /^([a-z][a-z0-9+.-]*):\/\//i;
 // "mailto:x", "javascript:x", "data:x", ... (but not "host:8080").
