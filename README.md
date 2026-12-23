@@ -177,6 +177,14 @@ Before hop resolution starts, known wrapper URLs are unwrapped recursively (up t
 - `youtube.com/redirect?q=NESTED_URL`
 - `apis.google.com/additnow/l?applicationId=1&__ls=ogb&__lu=NESTED_URL`
 - `redirect.viglink.com/?u=NESTED_URL`
+- Email security rewriters: Microsoft Safe Links (`*.safelinks.protection.outlook.com`, plus US Gov / China / DoD clouds), Teams Safe Links (`statics.teams.cdn.office.net`, `teams.public.onecdn.static.microsoft`, ...), Outlook on the web `safelink.html`, Proofpoint URL Defense v1/v2/v3 on `urldefense.proofpoint.com`, `urldefense.com` and `urldefense.us` (v3 restores `*` / `**X` placeholders), Cisco `secure-web.cisco.com`, Barracuda `linkprotect.cudasvc.com`, Sophos `*.protection.sophos.com`, Trend Micro `/wis/clicktime/`, FireEye/Trellix `protect2.fireeye.com`, Symantec `clicktime.symantec.com`, Check Point Click-Time v2 (`protect.checkpoint.com/v2/___URL___`), Amazon SES `*.awstrack.me/L0/...`
+- Social / messaging: `l.messenger.com`, `l.threads.net`, `www.facebook.com/l.php`, `linkedin.com/safety/go`, `slack-redir.net/link`, `steamcommunity.com/linkfilter`, `vk.com/away.php`, `tiktok.com/link/v2?target=`
+- Search / ads: Bing `bing.com/ck/a?u=a1<base64>`, Yahoo `r.search.yahoo.com/.../RU=<url>/...`, `googleadservices.com`/`doubleclick.net` `adurl=`, Google AMP cache (`*.cdn.ampproject.org/c/s/...`)
+- Affiliate networks: Rakuten LinkSynergy (`murl`), Awin (`ued`), ShareASale (`urllink`), Skimlinks, Commission Junction
+
+Google hosts are matched strictly (`google.com`, `google.co.uk`, `google.com.au`, ...), so look-alikes such as `google.evil.example` are not treated as wrappers.
+
+Known limits: Mimecast wrappers keep the destination on Mimecast's servers, and Check Point can obfuscate the original path so only the domain remains visible. Those still resolve over the network when possible.
 
 ### Interpreting top-level fields (verbose/full mode)
 

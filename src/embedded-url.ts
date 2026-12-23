@@ -95,6 +95,74 @@ function matchesPath(
   return true;
 }
 
+function decodeBase64Url(value: string): string | null {
+  try {
+    const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
+    const bytes = Uint8Array.from(atob(padded), (char) => char.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/** Proofpoint v3 `**X` run lengths: index in this alphabet, plus 2. */
+const PROOFPOINT_V3_RUN_ALPHABET =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+function substituteProofpointV3(
+  mangled: string,
+  replaced: string,
+): string | null {
+  let result = "";
+  let next = 0;
+
+  for (let i = 0; i < mangled.length; i += 1) {
+    if (mangled[i] !== "*") {
+      result += mangled[i];
+      continue;
+    }
+
+    if (i + 2 < mangled.length && mangled[i + 1] === "*") {
+      const runIndex = PROOFPOINT_V3_RUN_ALPHABET.indexOf(mangled[i + 2]);
+      if (runIndex < 0) return null;
+      const runLength = runIndex + 2;
+      if (next + runLength > replaced.length) return null;
+      result += replaced.slice(next, next + runLength);
+      next += runLength;
+      i += 2;
+      continue;
+    }
+
+    if (next >= replaced.length) return null;
+    result += replaced[next];
+    next += 1;
+  }
+
+  return next === replaced.length ? result : null;
+}
+
+function decodeProofpointV3(url: URL): string | null {
+  // `?` inside the wrapped URL is parsed into `search`, so match the raw path
+  // plus query rather than `pathname` alone.
+  const raw = `${url.pathname}${url.search}`;
+  const match = raw.match(/^\/v3\/__(.+?)__;(.*?)(?:!|$)/);
+  if (!match) return null;
+
+  let mangled = match[1].replace(/^([a-zA-Z0-9+.-]+:\/)([^/])/, "$1/$2");
+  try {
+    mangled = decodeURIComponent(mangled);
+  } catch {
+    // Keep the raw mangled URL when it is not percent-encoded.
+  }
+
+  if (!mangled.includes("*")) return mangled;
+
+  const replaced = decodeBase64Url(match[2]);
+  if (replaced === null) return null;
+  return substituteProofpointV3(mangled, replaced);
+}
+
 function extractBySource(
   url: URL,
   source: EmbeddedCandidateSource,
@@ -107,9 +175,43 @@ function extractBySource(
     return null;
   }
 
+  if (source.type === "query_param_base64") {
+    for (const key of source.keys) {
+      let value = url.searchParams.get(key);
+      if (!value) continue;
+      if (source.prefix) {
+        if (!value.startsWith(source.prefix)) continue;
+        value = value.slice(source.prefix.length);
+      }
+      const decoded = decodeBase64Url(value);
+      if (decoded) return decoded;
+    }
+    return null;
+  }
+
   if (source.type === "path_prefix") {
     if (!url.pathname.startsWith(source.prefix)) return null;
     return url.pathname.slice(source.prefix.length);
+  }
+
+  if (source.type === "path_regex") {
+    return `${url.pathname}${url.search}`.match(source.pattern)?.[1] ?? null;
+  }
+
+  if (source.type === "path_last_segment") {
+    const segments = url.pathname.split("/").filter(Boolean);
+    if (segments.length < 2) return null;
+    return segments.at(-1) ?? null;
+  }
+
+  if (source.type === "proofpoint_v2") {
+    const value = url.searchParams.get("u");
+    if (!value) return null;
+    return value.replace(/_/g, "/").replace(/-/g, "%");
+  }
+
+  if (source.type === "proofpoint_v3") {
+    return decodeProofpointV3(url);
   }
 
   return null;
