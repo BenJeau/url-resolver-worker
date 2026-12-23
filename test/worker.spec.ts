@@ -974,6 +974,53 @@ describe("url-resolver worker", () => {
       ).toBe(false);
     });
 
+    it("stops at a same-domain wrapper without fetching it when the wrapped URL is cross-domain", async () => {
+      const fetchMock = installUpstreamMock({
+        "https://www.google.com/search": () =>
+          new Response(null, {
+            status: 302,
+            headers: {
+              location: `https://www.google.com/url?q=${encodeURIComponent("https://elsewhere.test/page")}`,
+            },
+          }),
+      });
+
+      const response = await SELF.fetch(
+        "https://resolver.test/?url=https://www.google.com/search",
+      );
+      const payload = await response.json<ResolvePayload>();
+
+      expect(response.status).toBe(200);
+      expect(payload.stop_reason).toBe("cross_domain_redirect");
+      expect(payload.urls.destination).toBe("https://elsewhere.test/page");
+      expect(
+        fetchMock.mock.calls.some(([input]) =>
+          String(input).includes("/url?q="),
+        ),
+      ).toBe(false);
+    });
+
+    it("does not count a post-unwrap same-URL redirect in redirects_followed", async () => {
+      installUpstreamMock({
+        "https://origin.test/start": () =>
+          new Response(null, {
+            status: 302,
+            headers: {
+              location: `https://l.facebook.com/l.php?u=${encodeURIComponent("https://origin.test/start")}`,
+            },
+          }),
+      });
+
+      const response = await SELF.fetch(
+        "https://resolver.test/?url=origin.test/start",
+      );
+      const payload = await response.json<ResolvePayload>();
+
+      expect(response.status).toBe(200);
+      expect(payload.stop_reason).toBe("same_url_redirect");
+      expect(payload.redirects_followed).toBe(0);
+    });
+
     it("stops with max_hops_reached", async () => {
       const routes: Record<string, UpstreamHandler> = {};
       let current = "https://loop.test/start";

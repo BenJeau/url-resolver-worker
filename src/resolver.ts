@@ -443,8 +443,6 @@ export async function resolveUrl(
       break;
     }
 
-    redirectsFollowed += 1;
-
     // A link wrapper (l.facebook.com/l.php?u=..., google.com/url?q=...) is
     // never fetched when the URL it wraps is somewhere we would follow anyway.
     // Otherwise it is left as-is: traversal stops here and the final
@@ -475,15 +473,13 @@ export async function resolveUrl(
       }
     }
 
-    // Wrapper hosts that are also listed as continue domains (e.g.
-    // l.facebook.com) must not be fetched live when we could not unwrap them.
-    const shouldContinueAcrossDomain =
-      !(isWrapper && !unwrappedFollowable) &&
-      continueDomains.has(canonicalHostnameForDomainMatch(next.hostname));
+    redirectsFollowed += 1;
+
+    // Never fetch a wrapper whose wrapped destination is cross-domain (even if
+    // the wrapper host itself matches originHost or continueDomains).
     if (
-      stopOnCrossDomain &&
-      !isEquivalentDomain(originHost, next.hostname) &&
-      !shouldContinueAcrossDomain
+      (isWrapper && !unwrappedFollowable) ||
+      !canFollowAcrossDomain(next, originHost, continueDomains, stopOnCrossDomain)
     ) {
       stopReason = "cross_domain_redirect";
       current = next;
