@@ -15,16 +15,23 @@ export type EmbeddedCandidateSource =
       prefix: string;
     }
   | {
-      /** First capture group of `pattern` applied to the URL pathname. */
+      /**
+       * First capture group of `pattern` applied to `pathname + search`, so
+       * destinations that contain `?` are not truncated by URL parsing.
+       */
       type: "path_regex";
       pattern: RegExp;
+    }
+  | {
+      /** Last non-empty path segment (e.g. Cisco secure-web wrappers). */
+      type: "path_last_segment";
     }
   | {
       /** Proofpoint URL Defense v2: `u=` uses `-` for `%` and `_` for `/`. */
       type: "proofpoint_v2";
     }
   | {
-      /** Proofpoint URL Defense v3 (only URLs without `*` placeholders). */
+      /** Proofpoint URL Defense v3, including `*` / `**X` restoration. */
       type: "proofpoint_v3";
     };
 
@@ -190,26 +197,107 @@ export const embeddedRedirectRules: EmbeddedRedirectRule[] = [
   },
   {
     id: "microsoft-safelinks",
-    host: { suffix: ["safelinks.protection.outlook.com"] },
+    host: {
+      suffix: [
+        "safelinks.protection.outlook.com",
+        "safelinks.protection.office365.us",
+        "safelinks.protection.partner.outlook.cn",
+        "safelinks.protection.apps.mil",
+      ],
+    },
+    candidate_sources: [{ type: "query_param", keys: ["url"] }],
+  },
+  {
+    id: "teams-safelinks",
+    host: {
+      equals: [
+        "statics.teams.cdn.office.net",
+        "statics.teams.microsoft.com",
+        "teams.public.onecdn.static.microsoft",
+      ],
+    },
+    path: { startsWith: ["/evergreen-assets/safelinks/"] },
+    candidate_sources: [{ type: "query_param", keys: ["url"] }],
+  },
+  {
+    id: "outlook-owa-safelink",
+    host: { suffix: ["outlook.office.com", "outlook.office365.com"] },
+    path: { equals: ["/mail/safelink.html"] },
     candidate_sources: [{ type: "query_param", keys: ["url"] }],
   },
   {
     id: "proofpoint-v2",
-    host: { suffix: ["urldefense.proofpoint.com"] },
+    host: {
+      suffix: ["urldefense.proofpoint.com", "urldefense.com", "urldefense.us"],
+    },
     path: { startsWith: ["/v2/url"] },
     candidate_sources: [{ type: "proofpoint_v2" }],
   },
   {
     id: "proofpoint-v1",
-    host: { suffix: ["urldefense.proofpoint.com"] },
+    host: {
+      suffix: ["urldefense.proofpoint.com", "urldefense.com", "urldefense.us"],
+    },
     path: { startsWith: ["/v1/url"] },
     candidate_sources: [{ type: "query_param", keys: ["u"] }],
   },
   {
     id: "proofpoint-v3",
-    host: { equals: ["urldefense.com"] },
+    host: {
+      suffix: ["urldefense.com", "urldefense.us", "urldefense.proofpoint.com"],
+    },
     path: { startsWith: ["/v3/"] },
     candidate_sources: [{ type: "proofpoint_v3" }],
+  },
+  {
+    id: "cisco-secure-web",
+    host: { equals: ["secure-web.cisco.com"] },
+    candidate_sources: [{ type: "path_last_segment" }],
+  },
+  {
+    id: "barracuda-linkprotect",
+    host: { equals: ["linkprotect.cudasvc.com"] },
+    path: { startsWith: ["/url"] },
+    candidate_sources: [
+      { type: "query_param", keys: ["a"] },
+      { type: "query_param_base64", keys: ["a"] },
+    ],
+  },
+  {
+    id: "sophos-protection",
+    host: { suffix: ["protection.sophos.com"] },
+    candidate_sources: [{ type: "query_param_base64", keys: ["u"] }],
+  },
+  {
+    id: "trendmicro-clicktime",
+    host: { suffix: ["trendmicro.com"] },
+    path: { startsWith: ["/wis/clicktime/"] },
+    candidate_sources: [{ type: "query_param", keys: ["url"] }],
+  },
+  {
+    id: "fireeye-protect",
+    host: { suffix: ["fireeye.com", "trellix.com"] },
+    path: { startsWith: ["/url"] },
+    candidate_sources: [{ type: "query_param", keys: ["u"] }],
+  },
+  {
+    id: "symantec-clicktime",
+    host: { suffix: ["clicktime.symantec.com"] },
+    candidate_sources: [{ type: "query_param", keys: ["u"] }],
+  },
+  {
+    id: "checkpoint-v2",
+    host: { equals: ["protect.checkpoint.com", "url.checkpoint.click"] },
+    path: { startsWith: ["/v2/"] },
+    candidate_sources: [
+      { type: "path_regex", pattern: /___((?:https?:\/\/).+?)___/ },
+    ],
+  },
+  {
+    id: "amazon-ses-awstrack",
+    host: { suffix: ["awstrack.me"] },
+    path: { startsWith: ["/L0/"] },
+    candidate_sources: [{ type: "path_regex", pattern: /\/L0\/([^/]+)/ }],
   },
   {
     id: "slack-redir",
