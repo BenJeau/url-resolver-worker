@@ -19,6 +19,7 @@ The UI includes:
 - Request form (URL, user-agent chain, flags, method, endpoint)
 - Copyable cURL for the current request
 - Redirect hop timeline with status/timing and expandable hop details
+- Retry button that puts the earlier submission URL back into the form
 - Local resolve history (stored in the browser; shareable via URL query params)
 - Full JSON modal and a reasons/rules glossary
 

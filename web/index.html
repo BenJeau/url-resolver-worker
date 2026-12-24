@@ -2442,6 +2442,7 @@
       .result-toolbar {
         display: none;
         flex-shrink: 0;
+        flex-wrap: wrap;
         gap: 8px;
         justify-content: flex-end;
         margin-bottom: 4px;
@@ -3982,6 +3983,15 @@
                 <path d="M3.5 4l.75 8.5A1 1 0 0 0 5.25 13.5h5.5a1 1 0 0 0 1-1.05L12.5 4"/>
               </svg>
             </button>
+            <button type="button" class="btn btn-sm" id="retryBtn" disabled title="Put this URL back in the form to resolve again">
+              <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3.5 8a4.5 4.5 0 0 1 7.6-3.25"/>
+                <path d="M12.5 8a4.5 4.5 0 0 1-7.6 3.25"/>
+                <path d="M11.2 2.8v2.4h-2.4"/>
+                <path d="M4.8 13.2v-2.4h2.4"/>
+              </svg>
+              <span class="btn-label">Retry</span>
+            </button>
             <button type="button" class="btn btn-sm btn-accent" id="copyDestBtn" disabled>
               <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <rect x="5" y="5" width="9" height="9" rx="1"/>
@@ -4297,6 +4307,7 @@
       let activeHistoryId = null;
       let syncingFromUrl = false;
       let lastResult = null;
+      let lastSubmittedUrl = null;
 
       function loadResolveHistory() {
         try {
@@ -4761,6 +4772,7 @@
 
       function restoreHistoryEntry(entry) {
         activeHistoryId = entry.id;
+        lastSubmittedUrl = entry.request?.url ?? null;
         renderResult(entry.response, entry.httpStatus);
         renderHistoryList();
       }
@@ -5247,10 +5259,42 @@
         btn.disabled = !hasActiveEntry;
       }
 
+      function getRetrySubmissionUrl() {
+        if (lastSubmittedUrl) return lastSubmittedUrl;
+        if (activeHistoryId) {
+          const entry = resolveHistory.find((h) => h.id === activeHistoryId);
+          if (entry?.request?.url) return entry.request.url;
+        }
+        return lastResult?.urls?.input || "";
+      }
+
+      function syncRetryBtn() {
+        const btn = $("retryBtn");
+        if (!btn) return;
+        btn.disabled = !getRetrySubmissionUrl();
+      }
+
+      function retryCurrentResult() {
+        const url = getRetrySubmissionUrl();
+        if (!url) return;
+        $("urlInput").value = url;
+        syncFormToUrl();
+        syncRailOverview();
+        expandSidebar({ focus: "url" });
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            $("urlInput").focus();
+            $("urlInput").select();
+          });
+        });
+      }
+
       function resetResultPanel() {
         lastResult = null;
+        lastSubmittedUrl = null;
         $("viewJsonBtn").disabled = true;
         $("copyDestBtn").disabled = true;
+        syncRetryBtn();
         syncHistoryDeleteBtn();
         $("resultEmpty").style.display = "";
         $("resultContent").classList.remove("visible");
@@ -5268,6 +5312,10 @@
         const dest = data.urls?.destination ?? data.error ?? "—";
         const isError = !!data.error;
         $("copyDestBtn").disabled = isError || !data.urls?.destination;
+        if (!lastSubmittedUrl) {
+          lastSubmittedUrl = data.urls?.input || null;
+        }
+        syncRetryBtn();
         syncHistoryDeleteBtn();
 
         $("resultEmpty").style.display = "none";
@@ -5383,6 +5431,7 @@
         if (!entry) return;
 
         activeHistoryId = id;
+        lastSubmittedUrl = entry.request.url;
         $("endpointInput").value = entry.request.endpoint;
         $("urlInput").value = entry.request.url;
         setMethod(entry.request.method);
@@ -5508,6 +5557,7 @@
       async function resolve() {
         const state = getFormState();
         if (!state.url) return;
+        lastSubmittedUrl = state.url;
 
         const btn = $("resolveBtn");
         btn.disabled = true;
@@ -5744,6 +5794,8 @@
         $("jsonModal").classList.remove("open");
       }
 
+      bindPress("retryBtn", retryCurrentResult);
+
       bindPress("copyDestBtn", () => {
         const dest = lastResult?.urls?.destination;
         if (dest) copyText(dest, $("copyDestBtn"));
@@ -5823,6 +5875,7 @@
       bindExplainables($("resolverForm"));
       renderHistoryList();
       syncHistoryDeleteBtn();
+      syncRetryBtn();
       handleUrlNavigation();
 
       window.addEventListener("popstate", handleUrlNavigation);
